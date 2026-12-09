@@ -14,6 +14,10 @@ bool	Settings::bConversationHT = true;
 bool	Settings::bLetterBox = true;
 bool	Settings::bHideDialogueMenu = true;
 bool	Settings::bEnableHUDMessagePositioning = true;
+bool	Settings::bDisableInFirstPerson = false;
+bool	Settings::bDisableInThirdPerson = false;
+int		Settings::iDefaultWorldFOV = 0;
+int		Settings::iDefaultFirstFOV = 0;
 int		Settings::uLetterBoxThickness = 175;
 int		Settings::uLetterBoxSpeed = 5;
 float	Settings::fCameraSpeed = 500.0f;
@@ -78,6 +82,10 @@ void Settings::Load()
 	Settings::f3rdZoom = GetPrivateProfileInt(L"Settings", L"u3rdZoom", 75, thisPath.c_str());
 	Settings::fDragonZoom = GetPrivateProfileInt(L"Settings", L"uDragonZoom", 125, thisPath.c_str());
 	Settings::bHideDialogueMenu = GetPrivateProfileInt(L"Settings", L"bHideDialogueMenu", 1, thisPath.c_str());
+	Settings::bDisableInFirstPerson = GetPrivateProfileInt(L"Settings", L"bDisableInFirstPerson", 0, thisPath.c_str());
+	Settings::bDisableInThirdPerson = GetPrivateProfileInt(L"Settings", L"bDisableInThirdPerson", 0, thisPath.c_str());
+	Settings::iDefaultWorldFOV = GetPrivateProfileInt(L"Settings", L"iDefaultWorldFOV", 0, thisPath.c_str());
+	Settings::iDefaultFirstFOV = GetPrivateProfileInt(L"Settings", L"iDefaultFirstFOV", 0, thisPath.c_str());
 	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosX", L"50", posX, 8, thisPath.c_str());
 	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosZ", L"-5", posZ, 8, thisPath.c_str());
 	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosY", L"0", posY, 8, thisPath.c_str());
@@ -103,4 +111,14 @@ void Settings::Load()
 	Settings::fCreatureCamOffsetX = (float)_wtoi(creatureCamX);
 	Settings::fCreatureCamOffsetY = (float)_wtoi(creatureCamY);
 	Settings::fCreatureCamOffsetZ = (float)_wtoi(creatureCamZ);
+}
+
+bool Settings::SmoothTransition()
+{
+	if (!bSmoothTransition)
+		return false;
+
+	// checked lazily (first conversation), so SKSE plugin load order does not matter
+	static const bool tdmLoaded = GetModuleHandle(L"TrueDirectionalMovement.dll") != nullptr;
+	return !tdmLoaded;
 }

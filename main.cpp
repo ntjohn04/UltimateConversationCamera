@@ -145,20 +145,38 @@ namespace Tralala
 		g_fovStep = step;
 	}
 
+	// FOV to restore after a conversation: INI override (Improved ACC feature) or the game's default
+	static float DefaultWorldFOV()
+	{
+		return Settings::iDefaultWorldFOV > 0 ? (float)Settings::iDefaultWorldFOV : *(float*)g_defaultWorldFOVAddr;
+	}
+
+	static float DefaultFirstFOV()
+	{
+		return Settings::iDefaultFirstFOV > 0 ? (float)Settings::iDefaultFirstFOV : *(float*)g_defaultFirstFOVAddr;
+	}
+
 	static void ResetZoom()
 	{
 		float mult = roundf(1.0f / *(float*)g_deltaTimeAddr) / 60.0f;
 
 		int step = Settings::fCameraSpeed * 3.6f * (*(float*)g_deltaTimeAddr) * mult * mult;
 		if (step <= 0) step = 1;
-		g_worldfovTo = *(float*)g_defaultWorldFOVAddr;
-		g_firstfovTo = *(float*)g_defaultFirstFOVAddr;
+		g_worldfovTo = DefaultWorldFOV();
+		g_firstfovTo = DefaultFirstFOV();
 		g_fovStep = step;
 	}
 
 	static bool IsValidFaceToFace(PlayerCamera* camera, Actor** ret)
 	{
 		if (!camera->IsCameraFirstPerson() && !camera->IsCameraThirdPerson())
+			return false;
+
+		// Improved ACC: optionally leave a view untouched
+		if (Settings::bDisableInFirstPerson && camera->IsCameraFirstPerson())
+			return false;
+
+		if (Settings::bDisableInThirdPerson && camera->IsCameraThirdPerson())
 			return false;
 
 		if (MenuControls::GetSingleton()->beastForm)
@@ -221,7 +239,7 @@ namespace Tralala
 
 				if (Settings::bForceFirstPerson)
 				{
-					if (Settings::bSmoothTransition)
+					if (Settings::SmoothTransition())
 						tps->SetFirstPersonSmooth(minZoom);
 					else
 						camera->ForceFirstPerson();
@@ -337,7 +355,7 @@ namespace Tralala
 					tps->diffRotX = tps->diffRotZ = 0.0f;
 
 					if (Settings::bForceFirstPerson &&
-						(Settings::bSmoothTransition || camera->IsCameraFirstPerson()))
+						(Settings::SmoothTransition() || camera->IsCameraFirstPerson()))
 						camera->ForceThirdPerson();
 
 				}
@@ -367,8 +385,8 @@ namespace Tralala
 				PlayerCamera* camera = PlayerCamera::GetSingleton();
 				if (camera)
 				{
-					camera->worldFOV = *(float*)g_defaultWorldFOVAddr;
-					camera->firstPersonFOV = *(float*)g_defaultFirstFOVAddr;
+					camera->worldFOV = DefaultWorldFOV();
+					camera->firstPersonFOV = DefaultFirstFOV();
 				}
 			}
 		}
@@ -805,8 +823,8 @@ namespace Tralala
 		PlayerCamera* camera = PlayerCamera::GetSingleton();
 		if (camera)
 		{
-			camera->worldFOV = *(float*)g_defaultWorldFOVAddr;
-			camera->firstPersonFOV = *(float*)g_defaultFirstFOVAddr;
+			camera->worldFOV = DefaultWorldFOV();
+			camera->firstPersonFOV = DefaultFirstFOV();
 
 			PlayerCharacter* player = PlayerCharacter::GetSingleton();
 			if (Settings::bSwitchTarget)
