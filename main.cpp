@@ -136,7 +136,8 @@ namespace Tralala
 	// UCC: ACC's framing constant for third person (was u3rdZoom): half-height in game units
 	// framed at the subject's distance
 	constexpr float kThirdFrame = 75.0f;
-	constexpr float kFirstPersonAimDrop = 12.0f;	// first person: aim this far below the target bone
+	constexpr float kFirstPersonAimDrop = 6.0f;
+	static int g_openingTrace = 0;	// debug: opening frames logged so far	// first person: aim this far below the target bone
 
 	// UCC: third person runs in two phases. The opening is ACC's turn toward the NPC with the
 	// game camera; then the director places shots. The camera stays attached to the player.
@@ -276,6 +277,7 @@ namespace Tralala
 			g_directing = false;
 			g_shotPlaced = false;
 			g_viewLeft = false;
+			g_openingTrace = 0;
 
 			// UCC: no forced POV and no change to the game's camera settings: the conversation is
 			// filmed in whichever view the player is in (POV switch mods work as usual)
@@ -293,6 +295,11 @@ namespace Tralala
 			}
 			else
 			{
+				if (tps)
+					DebugLog("opening from: free look yaw %.1f pitch %.1f (%s) | fov %.1f | zoom %.2f | shoulder %.0f %.0f",
+						tps->diffRotZ * 180.0f / PI, tps->diffRotX * 180.0f / PI, tps->isFreeLook ? "on" : "off",
+						camera->worldFOV, tps->curPosY, tps->fOverShoulderPosX, tps->fOverShoulderPosZ);
+
 				float prefDist = actor->IsFlyingActor() ? Settings::fDragonZoom : kThirdFrame;
 				float distance = camera->GetDistanceWithTargetBone(actor, false);
 				float thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
@@ -883,6 +890,7 @@ namespace Tralala
 		int			linesSinceCut = 0;
 		int			cutEveryLines = 0;		// 0 = no line cuts
 		float		shotTime = 0.0f;
+		bool		menuOver = false;	// barter / container / training menu open over the dialogue
 		float		timedCutAt = 0.0f;		// 0 = no timed cut
 	};
 
@@ -1118,6 +1126,46 @@ namespace Tralala
 		ResetCutCounters(d);
 	}
 
+	// The 30-degree rule: a cut that keeps the same subject must change the view clearly - at
+	// least ~30 degrees around them, or a clearly different framing. Anything closer reads as
+	// the camera jumping a little instead of cutting.
+	constexpr float kDegToRad = 3.1415927f / 180.0f;
+
+	static bool JumpCut(const Director& d, PlayerCamera* camera, PlayerCharacter* player, Actor* npc,
+		bool subjectIsNpc, Shots::Kind kind, const NiPoint3& pos, float fov)
+	{
+		bool newPair = Shots::IsPair(kind);
+		if (!d.placed || d.pair != newPair || (!newPair && d.subjectIsNpc != subjectIsNpc))
+			return false;	// a different subject is always a real cut
+
+		NiPoint3 anchor;
+		if (newPair)
+		{
+			NiPoint3 npcHead, playerHead;
+			if (!HeadPos(npc, &npcHead) || !HeadPos(player, &playerHead))
+				return false;
+			anchor = (npcHead + playerHead) * 0.5f;
+		}
+		else if (!HeadPos(subjectIsNpc ? npc : static_cast<Actor*>(player), &anchor))
+			return false;
+
+		NiPoint3 a = d.camPos - anchor;
+		NiPoint3 b = pos - anchor;
+		float la = Length(a), lb = Length(b);
+		if (la < 1.0f || lb < 1.0f)
+			return false;
+
+		float cosAngle = (a.x * b.x + a.y * b.y + a.z * b.z) / (la * lb);
+		if (cosAngle < cosf(30.0f * kDegToRad))
+			return false;	// moved far enough around
+
+		const float halfRad = 0.5f * kDegToRad;
+		float oldSize = la * tanf(camera->worldFOV * halfRad);
+		float newSize = lb * tanf(fov * halfRad);
+		float ratio = newSize / oldSize;
+		return ratio > 0.67f && ratio < 1.5f;	// and about the same size
+	}
+
 	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc, const char* reason)
 	{
 		Director& d = g_director;
@@ -1142,11 +1190,13 @@ namespace Tralala
 		std::string skipped;	// debug: types that didn't fit here
 		while ((kind = Shots::Pick(allowed)) != Shots::kNone)
 		{
-			if (PlaceShot(kind, camera, player, npc, subjectIsNpc, &pos, &fov))
+			bool fits = PlaceShot(kind, camera, player, npc, subjectIsNpc, &pos, &fov);
+			bool similar = fits && JumpCut(d, camera, player, npc, subjectIsNpc, kind, pos, fov);
+			if (fits && !similar)
 				break;
 			allowed[kind] = false;
 			if (Settings::bDebug)
-				skipped += std::string(skipped.empty() ? "" : ", ") + Shots::Name(kind);
+				skipped += std::string(skipped.empty() ? "" : ", ") + Shots::Name(kind) + (similar ? " (too similar)" : "");
 		}
 
 
@@ -1302,18 +1352,27 @@ namespace Tralala
 			}
 		}
 
-		d.shotTime += dt;
+		// a barter, container or training menu over the conversation: the shot holds still and its
+		// timers wait, so cutting picks up where it left off once the menu closes
+		bool menuOver = *(UInt32*)g_barterHandle || *(UInt32*)g_containerHandle || g_isTrainingMenu;
+		if (menuOver != d.menuOver)
+		{
+			d.menuOver = menuOver;
+			DebugLog(menuOver ? "menu open: cuts paused" : "menu closed: cuts resume");
+		}
+		if (!menuOver)
+			d.shotTime += dt;
 
 		// every shot stays on screen at least kMinCutGap (except the cut back from first person).
 		// The speaker cut is a state, not an event: it happens once the shot shows the wrong
 		// person and has been up long enough, and quietly drops if the speaker switches back
 		// in the meantime (a short pause between two lines).
-		bool canCut = d.shotTime >= kMinCutGap;
+		bool canCut = !menuOver && d.shotTime >= kMinCutGap;
 
 		if (!reason && canCut && (d.pair ? d.pairDone : d.subjectIsNpc != d.npcSpeaking))
 			reason = "speaker";
 
-		if (lineStarted && d.cutEveryLines > 0)
+		if (lineStarted && d.cutEveryLines > 0 && !menuOver)
 		{
 			d.linesSinceCut++;
 			DebugLog("NPC line (%d of %d before a cut)", d.linesSinceCut, d.cutEveryLines);
@@ -1403,6 +1462,16 @@ namespace Tralala
 				}
 				else
 					tps->camPos = headPos;
+			}
+
+			// debug: the first opening frames, to pin down the hitch reported with SmoothCam
+			if (Settings::bDebug && g_openingTrace < 6)
+			{
+				DebugLog("opening frame %d: cam %.0f %.0f %.0f | free look yaw %.1f pitch %.1f (%s) | fov %.1f | zoom %.2f | shoulder %.0f %.0f",
+					g_openingTrace, tps->camPos.x, tps->camPos.y, tps->camPos.z,
+					tps->diffRotZ * 180.0f / PI, tps->diffRotX * 180.0f / PI, tps->isFreeLook ? "on" : "off",
+					camera->worldFOV, tps->curPosY, tps->fOverShoulderPosX, tps->fOverShoulderPosZ);
+				g_openingTrace++;
 			}
 
 			g_openingCamPos = tps->camPos;
