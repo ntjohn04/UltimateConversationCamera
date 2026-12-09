@@ -2,28 +2,13 @@
 
 struct Settings
 {
-	static float	fCameraSpeed;
-	static float	fAddOverShoulderPosX;
-	static float	fAddOverShoulderPozZ;
-	static float	fAddOverShoulderPosY;
+	static float	fCameraSpeed;		// opening turn toward the NPC, first-person lock-on, zoom lerps
 	static float	f1stZoom;
-	static float	f3rdZoom;
 	static float	fDragonZoom;
 	static float	fMessagePosX;
 	static float	fMessagePosY;
-	static float	fHumanCamOffsetX;
-	static float	fHumanCamOffsetY;
-	static float	fHumanCamOffsetZ;
-	static float	fCreatureCamOffsetX;
-	static float	fCreatureCamOffsetY;
-	static float	fCreatureCamOffsetZ;
 	static int		uLetterBoxThickness;
 	static int		uLetterBoxSpeed;
-	static bool		bLockOn;
-	static bool		bForceFirstPerson;
-	static bool		bSmoothTransition;
-	static bool		bSwitchTarget;
-	static bool		bForceThirdPerson;
 	static bool		bHeadTracking;
 	static bool		bConversationHT;
 	static bool		bLetterBox;
@@ -31,14 +16,23 @@ struct Settings
 	static bool		bEnableHUDMessagePositioning;
 	static bool		bDisableInFirstPerson;
 	static bool		bDisableInThirdPerson;
-	static int		iDefaultWorldFOV;	// 0 = use the game's default FOV
-	static int		iDefaultFirstFOV;	// 0 = use the game's default FOV
 
-	// UCC shots ([Shots] section): pick weight per shot type, 0 = never used
-	static int		iShotClassic;
-	static int		iShotProfile;
-	static int		iShotCloseUp;
-	static int		iShotLowAngle;
+	// [Shots]: pick weight per shot type, 0 = never used
+	static int		iShotOverShoulderRight;
+	static int		iShotOverShoulderLeft;
+	static int		iShotProfileRight;
+	static int		iShotProfileLeft;
+	static int		iShotCloseUpRight;
+	static int		iShotCloseUpLeft;
+	static int		iShotLowAngleRight;
+	static int		iShotLowAngleLeft;
+
+	// [Cuts]
+	static int		iCutEveryMinLines;	// new shot every N-M NPC lines within a turn, 0 = off
+	static int		iCutEveryMaxLines;
+	static float	fMinShotTime;		// seconds a shot is held before a line cut
+	static float	fTimedCutMin;		// cut during a long NPC line after R-S seconds, 0 = off
+	static float	fTimedCutMax;
 
 	static void Load();
 };

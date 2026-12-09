@@ -4,11 +4,13 @@
 
 #pragma comment(lib, "shlwapi.lib")
 
-bool	Settings::bLockOn = true;
-bool	Settings::bForceFirstPerson = true;
-bool	Settings::bSmoothTransition = true;
-bool	Settings::bSwitchTarget = false;
-bool	Settings::bForceThirdPerson = false;
+float	Settings::fCameraSpeed = 500.0f;
+float	Settings::f1stZoom = 50.0f;
+float	Settings::fDragonZoom = 125.0f;
+float	Settings::fMessagePosX = -601.f;
+float	Settings::fMessagePosY = -400.f;
+int		Settings::uLetterBoxThickness = 175;
+int		Settings::uLetterBoxSpeed = 5;
 bool	Settings::bHeadTracking = true;
 bool	Settings::bConversationHT = true;
 bool	Settings::bLetterBox = true;
@@ -16,31 +18,38 @@ bool	Settings::bHideDialogueMenu = true;
 bool	Settings::bEnableHUDMessagePositioning = true;
 bool	Settings::bDisableInFirstPerson = false;
 bool	Settings::bDisableInThirdPerson = false;
-int		Settings::iDefaultWorldFOV = 0;
-int		Settings::iDefaultFirstFOV = 0;
-int		Settings::iShotClassic = 4;
-int		Settings::iShotProfile = 2;
-int		Settings::iShotCloseUp = 1;
-int		Settings::iShotLowAngle = 1;
-int		Settings::uLetterBoxThickness = 175;
-int		Settings::uLetterBoxSpeed = 5;
-float	Settings::fCameraSpeed = 500.0f;
-float	Settings::fAddOverShoulderPosX = 50.0f;
-float	Settings::fAddOverShoulderPozZ = -5.0f;
-float	Settings::fAddOverShoulderPosY = 0.0f;
-float	Settings::f1stZoom = 50.0f;
-float	Settings::f3rdZoom = 75.0f;
-float	Settings::fDragonZoom = 125.0f;
-float	Settings::fMessagePosX = -601.f;
-float	Settings::fMessagePosY = -400.f;
-float	Settings::fHumanCamOffsetX = 0.0f;
-float	Settings::fHumanCamOffsetY = 0.0f;
-float	Settings::fHumanCamOffsetZ = 5.0f;
-float	Settings::fCreatureCamOffsetX = 0.0f;
-float	Settings::fCreatureCamOffsetY = 0.0f;
-float	Settings::fCreatureCamOffsetZ = 15.0f;
+
+int		Settings::iShotOverShoulderRight = 3;
+int		Settings::iShotOverShoulderLeft = 3;
+int		Settings::iShotProfileRight = 1;
+int		Settings::iShotProfileLeft = 1;
+int		Settings::iShotCloseUpRight = 1;
+int		Settings::iShotCloseUpLeft = 1;
+int		Settings::iShotLowAngleRight = 1;
+int		Settings::iShotLowAngleLeft = 1;
+
+int		Settings::iCutEveryMinLines = 2;
+int		Settings::iCutEveryMaxLines = 3;
+float	Settings::fMinShotTime = 2.5f;
+float	Settings::fTimedCutMin = 8.0f;
+float	Settings::fTimedCutMax = 12.0f;
 
 std::wstring thisPath = L"";
+
+static int ReadInt(const wchar_t* section, const wchar_t* key, int def)
+{
+	return (int)GetPrivateProfileInt(section, key, def, thisPath.c_str());
+}
+
+// GetPrivateProfileInt is unsigned-only; negatives and decimals go through the string
+static float ReadFloat(const wchar_t* section, const wchar_t* key, float def)
+{
+	wchar_t buf[32];
+	GetPrivateProfileString(section, key, L"", buf, 32, thisPath.c_str());
+	if (!buf[0])
+		return def;
+	return (float)_wtof(buf);
+}
 
 void Settings::Load()
 {
@@ -58,70 +67,36 @@ void Settings::Load()
 		}
 	}
 
-	TCHAR posX[8];
-	TCHAR posZ[8];
-	TCHAR posY[8];
-	TCHAR mesPosX[8];
-	TCHAR mesPosY[8];
-	TCHAR humanCamX[8];
-	TCHAR humanCamY[8];
-	TCHAR humanCamZ[8];
-	TCHAR creatureCamX[8];
-	TCHAR creatureCamY[8];
-	TCHAR creatureCamZ[8];
+	const wchar_t* s = L"Settings";
+	Settings::fCameraSpeed = (float)ReadInt(s, L"fCameraSpeed", 500);
+	Settings::f1stZoom = (float)ReadInt(s, L"u1stZoom", 50);
+	Settings::fDragonZoom = (float)ReadInt(s, L"uDragonZoom", 125);
+	Settings::bHeadTracking = ReadInt(s, L"bHeadTracking", 1) != 0;
+	Settings::bConversationHT = ReadInt(s, L"bConversationHT", 1) != 0;
+	Settings::bLetterBox = ReadInt(s, L"bLetterBox", 1) != 0;
+	Settings::uLetterBoxThickness = ReadInt(s, L"uLetterBoxThickness", 175);
+	Settings::uLetterBoxSpeed = ReadInt(s, L"uLetterBoxSpeed", 5);
+	Settings::fMessagePosX = ReadFloat(s, L"iMessagePosX", -601.0f);
+	Settings::fMessagePosY = ReadFloat(s, L"iMessagePosY", -400.0f);
+	Settings::bEnableHUDMessagePositioning = ReadInt(s, L"bEnableHUDMessagePositioning", 1) != 0;
+	Settings::bHideDialogueMenu = ReadInt(s, L"bHideDialogueMenu", 1) != 0;
+	Settings::bDisableInFirstPerson = ReadInt(s, L"bDisableInFirstPerson", 0) != 0;
+	Settings::bDisableInThirdPerson = ReadInt(s, L"bDisableInThirdPerson", 0) != 0;
 
-	Settings::bLockOn = GetPrivateProfileInt(L"Settings", L"bLockOn", 1, thisPath.c_str());
-	Settings::bForceFirstPerson = GetPrivateProfileInt(L"Settings", L"bForceFirstPerson", 1, thisPath.c_str());
-	Settings::bSmoothTransition = GetPrivateProfileInt(L"Settings", L"bSmoothTransition", 1, thisPath.c_str());
-	Settings::bSwitchTarget = GetPrivateProfileInt(L"Settings", L"bSwitchTarget", 0, thisPath.c_str());
-	Settings::bForceThirdPerson = GetPrivateProfileInt(L"Settings", L"bForceThirdPerson", 0, thisPath.c_str());
-	Settings::bHeadTracking = GetPrivateProfileInt(L"Settings", L"bHeadTracking", 1, thisPath.c_str());
-	Settings::bConversationHT = GetPrivateProfileInt(L"Settings", L"bConversationHT", 1, thisPath.c_str());
-	Settings::bLetterBox = GetPrivateProfileInt(L"Settings", L"bLetterBox", 1, thisPath.c_str());
-	Settings::bEnableHUDMessagePositioning = GetPrivateProfileInt(L"Settings", L"bEnableHUDMessagePositioning", 1, thisPath.c_str());
-	Settings::uLetterBoxThickness = GetPrivateProfileInt(L"Settings", L"uLetterBoxThickness", 175, thisPath.c_str());
-	Settings::uLetterBoxSpeed = GetPrivateProfileInt(L"Settings", L"uLetterBoxSpeed", 5, thisPath.c_str());
-	Settings::fCameraSpeed = GetPrivateProfileInt(L"Settings", L"fCameraSpeed", 500, thisPath.c_str());
-	Settings::f1stZoom = GetPrivateProfileInt(L"Settings", L"u1stZoom", 50, thisPath.c_str());
-	Settings::f3rdZoom = GetPrivateProfileInt(L"Settings", L"u3rdZoom", 75, thisPath.c_str());
-	Settings::fDragonZoom = GetPrivateProfileInt(L"Settings", L"uDragonZoom", 125, thisPath.c_str());
-	Settings::bHideDialogueMenu = GetPrivateProfileInt(L"Settings", L"bHideDialogueMenu", 1, thisPath.c_str());
-	// UCC: switch target only works with lock-on (documented in the INI, now enforced)
-	if (Settings::bSwitchTarget)
-		Settings::bLockOn = true;
+	const wchar_t* sh = L"Shots";
+	Settings::iShotOverShoulderRight = ReadInt(sh, L"iShotOverShoulderRight", 3);
+	Settings::iShotOverShoulderLeft = ReadInt(sh, L"iShotOverShoulderLeft", 3);
+	Settings::iShotProfileRight = ReadInt(sh, L"iShotProfileRight", 1);
+	Settings::iShotProfileLeft = ReadInt(sh, L"iShotProfileLeft", 1);
+	Settings::iShotCloseUpRight = ReadInt(sh, L"iShotCloseUpRight", 1);
+	Settings::iShotCloseUpLeft = ReadInt(sh, L"iShotCloseUpLeft", 1);
+	Settings::iShotLowAngleRight = ReadInt(sh, L"iShotLowAngleRight", 1);
+	Settings::iShotLowAngleLeft = ReadInt(sh, L"iShotLowAngleLeft", 1);
 
-	Settings::bDisableInFirstPerson = GetPrivateProfileInt(L"Settings", L"bDisableInFirstPerson", 0, thisPath.c_str());
-	Settings::bDisableInThirdPerson = GetPrivateProfileInt(L"Settings", L"bDisableInThirdPerson", 0, thisPath.c_str());
-	Settings::iDefaultWorldFOV = GetPrivateProfileInt(L"Settings", L"iDefaultWorldFOV", 0, thisPath.c_str());
-	Settings::iDefaultFirstFOV = GetPrivateProfileInt(L"Settings", L"iDefaultFirstFOV", 0, thisPath.c_str());
-
-	Settings::iShotClassic = GetPrivateProfileInt(L"Shots", L"iShotClassic", 4, thisPath.c_str());
-	Settings::iShotProfile = GetPrivateProfileInt(L"Shots", L"iShotProfile", 2, thisPath.c_str());
-	Settings::iShotCloseUp = GetPrivateProfileInt(L"Shots", L"iShotCloseUp", 1, thisPath.c_str());
-	Settings::iShotLowAngle = GetPrivateProfileInt(L"Shots", L"iShotLowAngle", 1, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosX", L"50", posX, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosZ", L"-5", posZ, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosY", L"0", posY, 8, thisPath.c_str());
-
-	GetPrivateProfileString(L"Settings", L"iMessagePosX", L"-601", mesPosX, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iMessagePosY", L"-400", mesPosY, 8, thisPath.c_str());
-
-	GetPrivateProfileString(L"Settings", L"iHumanCamOffsetX", L"0", humanCamX, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iHumanCamOffsetY", L"0", humanCamY, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iHumanCamOffsetZ", L"5", humanCamZ, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iCreatureCamOffsetX", L"0", creatureCamX, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iCreatureCamOffsetY", L"0", creatureCamY, 8, thisPath.c_str());
-	GetPrivateProfileString(L"Settings", L"iCreatureCamOffsetZ", L"15", creatureCamZ, 8, thisPath.c_str());
-
-	Settings::fAddOverShoulderPosX = (float)_wtoi(posX);
-	Settings::fAddOverShoulderPozZ = (float)_wtoi(posZ);
-	Settings::fAddOverShoulderPosY = (float)_wtoi(posY);
-	Settings::fMessagePosX = (float)_wtoi(mesPosX);
-	Settings::fMessagePosY = (float)_wtoi(mesPosY);
-	Settings::fHumanCamOffsetX = (float)_wtoi(humanCamX);
-	Settings::fHumanCamOffsetY = (float)_wtoi(humanCamY);
-	Settings::fHumanCamOffsetZ = (float)_wtoi(humanCamZ);
-	Settings::fCreatureCamOffsetX = (float)_wtoi(creatureCamX);
-	Settings::fCreatureCamOffsetY = (float)_wtoi(creatureCamY);
-	Settings::fCreatureCamOffsetZ = (float)_wtoi(creatureCamZ);
+	const wchar_t* c = L"Cuts";
+	Settings::iCutEveryMinLines = ReadInt(c, L"iCutEveryMinLines", 2);
+	Settings::iCutEveryMaxLines = ReadInt(c, L"iCutEveryMaxLines", 3);
+	Settings::fMinShotTime = ReadFloat(c, L"fMinShotTime", 2.5f);
+	Settings::fTimedCutMin = ReadFloat(c, L"fTimedCutMin", 8.0f);
+	Settings::fTimedCutMax = ReadFloat(c, L"fTimedCutMax", 12.0f);
 }

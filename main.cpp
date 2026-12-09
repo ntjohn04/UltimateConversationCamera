@@ -44,9 +44,7 @@ uintptr_t g_thirdCamHeightAddr = 0;
 uintptr_t g_thirdCamColAddr = 0;
 //uintptr_t g_thirdCamUpdateAddr = 0;
 uintptr_t g_camCollisionAddr = 0;
-uintptr_t g_toFirstPersonAddr = 0;	// UCC: PlayerCamera "to first person if POV toggle allowed"
 
-namespace Tralala { extern uintptr_t g_forceFirstPersonAddr; }
 
 void MainGetAddresses()
 {
@@ -117,9 +115,6 @@ void MainGetAddresses()
 	const std::array<BYTE, 11> camColPattern = { 0xF3, 0x0F, 0x11, 0x5B, 0x08, 0x41, 0xB0, 0x01, 0x48, 0x8B, 0xD3 };
 	g_camCollisionAddr = (uintptr_t)scan_memory(camColPattern, 0xF, true);
 
-	// UCC: sibling of ForceFirstPerson that also checks whether POV toggling is allowed
-	const std::array<BYTE, 16> toFirstPattern = { 0x48, 0x8B, 0x81, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x39, 0x41, 0x28, 0x74, 0x2C, 0x48, 0x8B, 0x0D };
-	g_toFirstPersonAddr = (uintptr_t)scan_memory(toFirstPattern, 0x14, false);
 }
 
 
@@ -131,18 +126,22 @@ namespace Tralala
 	float g_thirdDistance = 0.0f;
 	float g_worldfovTo = 0.0f;
 	float g_firstfovTo = 0.0f;
-	float g_delay = 0.0f;
-	float g_diffRotX = 0.0f;
 	int g_fovStep = 0;
 	bool g_isNPC = false;
-	bool g_processSwitch = false;
-	bool g_endSwitch = false;
 	bool g_zoom = false;
 	bool g_lock = false;
 
-	// UCC: max time (s) to wait for the player to face the target before the first switch
-	constexpr float kSettleTimeout = 1.0f;
+	// UCC: ACC's framing constant for third person (was u3rdZoom): half-height in game units
+	// framed at the subject's distance
+	constexpr float kThirdFrame = 75.0f;
+
+	// UCC: third person runs in two phases. The opening is ACC's turn toward the NPC with the
+	// game camera; then the director places shots. The camera stays attached to the player.
+	constexpr float kSettleTimeout = 1.0f;	// max time (s) the opening waits for the turn to finish
 	float g_settleTimer = 0.0f;
+	bool g_directing = false;	// opening done, the director owns third person
+	bool g_shotPlaced = false;	// the director placed this frame's camera (else: game camera + lock-on)
+	bool g_viewLeft = false;	// first person was seen since the last directed frame
 
 	Actor* g_refTarget = nullptr;
 
@@ -157,15 +156,15 @@ namespace Tralala
 		g_fovStep = step;
 	}
 
-	// FOV to restore after a conversation: INI override (Improved ACC feature) or the game's default
+	// FOV to restore after a conversation: the game's own default
 	static float DefaultWorldFOV()
 	{
-		return Settings::iDefaultWorldFOV > 0 ? (float)Settings::iDefaultWorldFOV : *(float*)g_defaultWorldFOVAddr;
+		return *(float*)g_defaultWorldFOVAddr;
 	}
 
 	static float DefaultFirstFOV()
 	{
-		return Settings::iDefaultFirstFOV > 0 ? (float)Settings::iDefaultFirstFOV : *(float*)g_defaultFirstFOVAddr;
+		return *(float*)g_defaultFirstFOVAddr;
 	}
 
 	static void ResetZoom()
@@ -179,16 +178,25 @@ namespace Tralala
 		g_fovStep = step;
 	}
 
+	// Improved ACC: optionally leave a view untouched (also checked every frame, so a POV switch
+	// mid-conversation into a disabled view gives that view back to the game)
+	static bool ViewEnabled(PlayerCamera* camera)
+	{
+		if (Settings::bDisableInFirstPerson && camera->IsCameraFirstPerson())
+			return false;
+
+		if (Settings::bDisableInThirdPerson && camera->IsCameraThirdPerson())
+			return false;
+
+		return true;
+	}
+
 	static bool IsValidFaceToFace(PlayerCamera* camera, Actor** ret)
 	{
 		if (!camera->IsCameraFirstPerson() && !camera->IsCameraThirdPerson())
 			return false;
 
-		// Improved ACC: optionally leave a view untouched
-		if (Settings::bDisableInFirstPerson && camera->IsCameraFirstPerson())
-			return false;
-
-		if (Settings::bDisableInThirdPerson && camera->IsCameraThirdPerson())
+		if (!ViewEnabled(camera))
 			return false;
 
 		if (MenuControls::GetSingleton()->beastForm)
@@ -215,11 +223,6 @@ namespace Tralala
 	{
 		PlayerCharacter* player = PlayerCharacter::GetSingleton();
 		PlayerCamera* camera = PlayerCamera::GetSingleton();
-
-		static UInt32 cameraStateIDStarter = 0;
-		float minZoom = *(float*)g_minCurrentZoomAddr;
-		//g_switchProcess = false;
-
 		ThirdPersonState* tps = camera->GetThirdPersonCamera();
 
 		if (evn->opening)
@@ -235,153 +238,60 @@ namespace Tralala
 			if (Settings::bHeadTracking)
 				player->processManager->SetDialogueHeadTrackingTarget(actor);
 
-			float thisFOV = 0.0f;
-			float distance = 0.0f;
-			float prefDist = Settings::f1stZoom;
-			g_delay = 60.0f; // init delay, so it won't instantly switch to the npc
-			g_diffRotX = 0.0f;
-			g_endSwitch = false;
-			g_processSwitch = false;
 			g_lock = true;
+			g_zoom = true;
 			g_settleTimer = 0.0f;
+			g_directing = false;
+			g_shotPlaced = false;
+			g_viewLeft = false;
 
-			if (camera->IsCameraThirdPerson())
+			// UCC: no forced POV and no change to the game's camera settings: the conversation is
+			// filmed in whichever view the player is in (POV switch mods work as usual)
+			if (camera->IsCameraFirstPerson())
 			{
-				g_zoom = true;
-				cameraStateIDStarter = PlayerCamera::kCameraState_ThirdPerson2;
-
-				if (Settings::bForceFirstPerson)
-				{
-					if (Settings::bSmoothTransition)
-						tps->SetFirstPersonSmooth(minZoom);
-					else
-						camera->ForceFirstPerson();
-				}
-				else
-				{
-					NiPoint3 shoulderPos;
-					shoulderPos.x = Settings::fAddOverShoulderPosX;
-					shoulderPos.y = Settings::fAddOverShoulderPosY;
-					shoulderPos.z = Settings::fAddOverShoulderPozZ;
-
-					tps->SetShoulderPos(shoulderPos);
-				}
-			}
-			else
-			{
-				g_zoom = true;
-				cameraStateIDStarter = PlayerCamera::kCameraState_FirstPerson;
-				if (Settings::bForceThirdPerson)
-				{
-					camera->ForceThirdPerson();
-
-					NiPoint3 shoulderPos;
-					shoulderPos.x = Settings::fAddOverShoulderPosX;
-					shoulderPos.y = Settings::fAddOverShoulderPosY;
-					shoulderPos.z = Settings::fAddOverShoulderPozZ;
-
-					tps->SetShoulderPos(shoulderPos);
-
-				}
-			}
-
-			if ((camera->IsCameraFirstPerson() || Settings::bForceFirstPerson) && !Settings::bForceThirdPerson)
-			{
-				if (actor->IsFlyingActor()) // dragon has big head and absurd position xD
-					prefDist = Settings::fDragonZoom;
-
-				distance = camera->GetDistanceWithTargetBone(actor, true);
-				thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
+				float prefDist = actor->IsFlyingActor() ? Settings::fDragonZoom : Settings::f1stZoom;	// dragon has big head and absurd position xD
+				float distance = camera->GetDistanceWithTargetBone(actor, true);
+				float thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
 				if (thisFOV < 20.0f)
 					thisFOV = 20.0f;
 
 				SetZoom(thisFOV);
-
 				g_firstDistance = distance;
-				g_thirdDistance = FLT_MAX;
-				g_refTarget = actor;
+				g_thirdDistance = 0.0f;
 			}
 			else
 			{
-				if (cameraStateIDStarter == PlayerCamera::kCameraState_ThirdPerson2)
-				{
-					prefDist = Settings::f3rdZoom;
+				float prefDist = actor->IsFlyingActor() ? Settings::fDragonZoom : kThirdFrame;
+				float distance = camera->GetDistanceWithTargetBone(actor, false);
+				float thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
+				if (thisFOV < 30.0f)
+					thisFOV = 30.0f;
 
-					if (actor->IsFlyingActor())
-						prefDist = Settings::fDragonZoom;
-
-					distance = camera->GetDistanceWithTargetBone(actor, false);
-					thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
-					if (thisFOV < 30.0f)
-						thisFOV = 30.0f;
-
-					SetZoom(thisFOV);
-
-					g_thirdDistance = distance;
-				}
-				else
-				{
-					g_thirdDistance = 0.0f;
-				}
-
-				g_refTarget = actor;
+				SetZoom(thisFOV);
+				g_thirdDistance = distance;
+				g_firstDistance = 0.0f;
 			}
+
+			g_refTarget = actor;
 		}
 		else
 		{
-
 			if (!g_zoom)
 				return;
 
 			g_zoom = false;
 			g_lock = false;
 			g_refTarget = nullptr;
+			g_directing = false;
+			g_shotPlaced = false;
 
 			if (Settings::bHeadTracking)
 				player->processManager->ClearHeadTracking();
 
-			if (Settings::bSwitchTarget)
-			{
-				g_delay = 0.0f;
-				camera->SetCameraTarget(player);
-			}
-
-			if (camera->IsCameraFirstPerson() || camera->IsCameraThirdPerson())
-			{
-				if (cameraStateIDStarter == PlayerCamera::kCameraState_ThirdPerson2)
-				{
-					tps->UpdateMode(!camera->isWeapSheathed);
-
-					if (player->IsNotInFurniture() && camera->IsCameraThirdPerson())
-					{
-						if (!Settings::bSwitchTarget)
-						{
-							player->rot.z = camera->camRotZ;
-							player->rot.x -= tps->diffRotX;
-						}
-						else
-						{
-							player->rot.x -= g_diffRotX;
-						}
-					}
-
-					tps->diffRotX = tps->diffRotZ = 0.0f;
-
-					if (Settings::bForceFirstPerson &&
-						(Settings::bSmoothTransition || camera->IsCameraFirstPerson()))
-						camera->ForceThirdPerson();
-
-				}
-				else
-				{
-					if (Settings::bForceThirdPerson && camera->IsCameraThirdPerson())
-					{
-						tps->diffRotX = tps->diffRotZ = 0.0f;
-						tps->UpdateMode(!camera->isWeapSheathed);
-						tps->SetFirstPersonSmooth(minZoom, true);
-					}
-				}
-			}
+			// UCC: shots aim the camera through its free-look offset; drop it so the camera is back
+			// behind the player (the player's own facing is left as the conversation left it)
+			if (tps)
+				tps->diffRotX = tps->diffRotZ = 0.0f;
 
 			ResetZoom();
 		}
@@ -622,6 +532,33 @@ namespace Tralala
 		return crosshairDist;
 	}
 
+	// ACC's third-person framing by distance, for the game camera (opening and fallback)
+	static void ThirdPersonZoom(PlayerCamera* camera, ThirdPersonState* tps)
+	{
+		if (fabsf(tps->curPosY - tps->dstPosY) >= 1.0f)	// the game is still zooming
+			return;
+
+		float prefDist = g_refTarget->IsFlyingActor() ? Settings::fDragonZoom : kThirdFrame;
+		float distance = camera->GetDistanceWithTargetBone(g_refTarget, false);
+
+		if (abs(g_thirdDistance - distance) >= 10.0f)
+		{
+			float newFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
+			if (newFOV < 30.0f)
+				newFOV = 30.0f;
+
+			SetZoom(newFOV);
+			g_thirdDistance = distance;
+		}
+	}
+
+	// ACC's lock-on (the player turns toward the NPC) runs in first person, during the
+	// third-person opening, and as the fallback when the director has no shot to place
+	static bool LockOnActive(PlayerCamera* camera)
+	{
+		return camera->IsCameraFirstPerson() || !g_directing || !g_shotPlaced;
+	}
+
 	TESObjectWEAP* OnCameraMove(PlayerCharacter* player, bool isLeftHand)
 	{
 		if (Settings::bHeadTracking && Settings::bConversationHT && player->IsOnMount())
@@ -660,6 +597,11 @@ namespace Tralala
 				}
 			}
 
+			if (camera->IsCameraFirstPerson())
+				g_viewLeft = true;	// the director cuts when third person comes back
+
+			bool active = g_refTarget && g_lock && ViewEnabled(camera);
+
 			if (g_fovStep > 0)
 			{
 				if (g_fovStep == 1)
@@ -675,160 +617,48 @@ namespace Tralala
 					camera->firstPersonFOV += diff2 / g_fovStep;
 				}
 
-				if (g_refTarget && camera->cameraRefHandle == PlayerRefHandle && !g_processSwitch && g_lock)
+				if (active && LockOnActive(camera))
 					RotateCamera(camera, player, g_refTarget, controller, false);
 
 				g_fovStep--;
 			}
-			else
+			else if (active)
 			{
+				ThirdPersonState* tps = camera->GetThirdPersonCamera();
 
-				if (!g_refTarget || !g_lock)
-					return player->GetEquippedWeapon(isLeftHand);
-
-				if (Settings::bLockOn || mtm->talkingHandle == 0 || g_thirdDistance <= 0.0f)
+				if (camera->IsCameraFirstPerson())
 				{
-					static bool startSwitch = false;
-					float prefDist = Settings::f1stZoom;
+					float prefDist = g_refTarget->IsFlyingActor() ? Settings::fDragonZoom : Settings::f1stZoom;
+					float distance = camera->GetDistanceWithTargetBone(g_refTarget, true);
 
-					ThirdPersonState* tps = camera->GetThirdPersonCamera();
-
-					if (!Settings::bForceThirdPerson &&
-						(Settings::bForceFirstPerson || camera->IsCameraFirstPerson()))
+					if (abs(g_firstDistance - distance) >= 5.0f)
 					{
-						if (g_refTarget->IsFlyingActor())
-							prefDist = Settings::fDragonZoom;
+						float newFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
+						if (newFOV < 20.0f)
+							newFOV = 20.0f;
 
-						float distance = camera->GetDistanceWithTargetBone(g_refTarget, true);
-
-						if (abs(g_firstDistance - distance) >= 5.0f)
-						{
-							float newFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
-							if (newFOV < 20.0f)
-								newFOV = 20.0f;
-
-							SetZoom(newFOV);
-							g_firstDistance = distance;
-						}
-
-					}
-					else
-					{
-						if (Settings::bSwitchTarget)
-						{
-							// UCC: tolerance instead of exact float equality, so a zoom that never lands
-							// exactly on its destination can't block the switch
-							if (fabsf(tps->curPosY - tps->dstPosY) < 1.0f)
-							{
-								if (g_thirdDistance <= 0.0f)
-								{
-									prefDist = Settings::f3rdZoom;
-
-									if (g_refTarget->IsFlyingActor())
-										prefDist = Settings::fDragonZoom;
-
-									float distance = camera->GetDistanceWithTargetBone(g_refTarget, false);
-
-									float thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
-									if (thisFOV < 30.0f)
-										thisFOV = 30.0f;
-
-									SetZoom(thisFOV);
-									g_thirdDistance = distance;
-								}
-								else
-								{
-									if ((g_refTarget->IsTalking() || mtm->unk70) && !mtm->unkB9)
-									{
-										camera->SetCameraTarget(player);
-
-										if (g_delay >= 60.0f) // init
-										{
-											startSwitch = false;
-										}
-										else // normal				
-										{
-											g_delay = 10.0f;
-											startSwitch = true;
-										}
-									}
-									else
-									{
-										float delay = *(float*)g_deltaTimeAddr * 60.f;
-
-										if (g_delay > 0.0f)
-											g_delay -= delay;
-										if (g_delay < 0.0f)
-											g_delay = 0.0f;
-
-										if (startSwitch && camera->cameraRefHandle == PlayerRefHandle
-											&& g_delay <= 0.0f && !g_endSwitch)
-										{
-											camera->SetCameraTarget(g_refTarget);
-											startSwitch = false;
-											g_processSwitch = true;
-										}
-									}
-								}
-							}
-						}
-						else
-						{
-							if (tps->curPosY == tps->dstPosY)
-							{
-								prefDist = Settings::f3rdZoom;
-
-								if (g_refTarget->IsFlyingActor())
-									prefDist = Settings::fDragonZoom;
-
-								float distance = camera->GetDistanceWithTargetBone(g_refTarget, false);
-
-								if (abs(g_thirdDistance - distance) >= 10.0f)
-								{
-									float newFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
-									if (newFOV < 30.0f)
-										newFOV = 30.0f;
-
-									SetZoom(newFOV);
-									g_thirdDistance = distance;
-								}
-							}
-						}
+						SetZoom(newFOV);
+						g_firstDistance = distance;
 					}
 
-					if (camera->cameraRefHandle == PlayerRefHandle)
-					{
-						if (Settings::bSwitchTarget && camera->IsCameraThirdPerson())
-						{
-							if (!g_processSwitch) // init switch process
-							{
-								g_diffRotX = tps->diffRotX;
-								float targetDist = RotateCamera(camera, player, g_refTarget, controller, true);
-
-								// UCC: if the player can't finish turning toward the target (pitch limits,
-								// furniture, ...), don't wait forever for the first switch
-								g_settleTimer += *(float*)g_deltaTimeAddr;
-								if (targetDist <= 0.001f || g_settleTimer >= kSettleTimeout)
-									startSwitch = true;
-							}
-							else
-							{
-								startSwitch = true;
-								if (mtm->unkB2)
-									g_endSwitch = true;
-							}
-						}
-						else
-						{
-							RotateCamera(camera, player, g_refTarget, controller, false);
-						}
-					}
+					RotateCamera(camera, player, g_refTarget, controller, false);
 				}
-				else
+				else if (!g_directing)
 				{
-					float crosshairDist = RotateCamera(camera, player, g_refTarget, controller, true);
-					if (crosshairDist <= 0.001f)
-						g_lock = false;
+					// opening: ACC's turn toward the NPC with the game camera, then the director
+					// takes over. If the turn can't finish (pitch limits, furniture, ...), don't wait
+					ThirdPersonZoom(camera, tps);
+					float targetDist = RotateCamera(camera, player, g_refTarget, controller, true);
+
+					g_settleTimer += *(float*)g_deltaTimeAddr;
+					if (targetDist <= 0.001f || g_settleTimer >= kSettleTimeout)
+						g_directing = true;
+				}
+				else if (!g_shotPlaced)
+				{
+					// no shot can be placed here (creature, dragon, no room): ACC's lock-on
+					ThirdPersonZoom(camera, tps);
+					RotateCamera(camera, player, g_refTarget, controller, false);
 				}
 			}
 		}
@@ -839,15 +669,14 @@ namespace Tralala
 	void OnPlayerDeath()
 	{
 		g_refTarget = nullptr;
+		g_directing = false;
+		g_shotPlaced = false;
+
 		PlayerCamera* camera = PlayerCamera::GetSingleton();
 		if (camera)
 		{
 			camera->worldFOV = DefaultWorldFOV();
 			camera->firstPersonFOV = DefaultFirstFOV();
-
-			PlayerCharacter* player = PlayerCharacter::GetSingleton();
-			if (Settings::bSwitchTarget)
-				camera->SetCameraTarget(player);
 		}
 	}
 
@@ -928,7 +757,7 @@ namespace Tralala
 	{
 		static float npcCamPosZ = 0.0f;
 
-		if (!Settings::bSwitchTarget || !MenuTopicManager::GetSingleton()->isInDialogueState
+		if (!g_zoom || !MenuTopicManager::GetSingleton()->isInDialogueState
 			|| !g_refTarget)
 		{
 			npcCamPosZ = 0.0f;
@@ -976,22 +805,50 @@ namespace Tralala
 	}
 
 
-	// ---- UCC shots -------------------------------------------------------------------------
-	// ACC's state machine decides who owns the camera (the listener) and who is filmed (the
-	// speaker); unchanged. UCC only decides, at each cut, which shot type films the subject.
-	// Classic = ACC's shot, untouched. Placed shots are locked world positions written into
-	// tps->camPos in this hook, the same slot ACC already writes for its "fake first person".
+	// ---- UCC director ------------------------------------------------------------------------
+	// The camera stays attached to the player, as in vanilla. In third person, once ACC's opening
+	// turn is done, the director films the conversation:
+	//  - it keeps its own record of whose turn it is and when NPC lines start (read-only: it only
+	//    looks at the same "is the NPC speaking" state ACC always used),
+	//  - it decides when to cut (turn change, every N-M lines, long lines, back from first person),
+	//  - it places each shot as a locked position written into the third-person camera here, in
+	//    ACC's collision hook, the slot ACC already wrote for its "fake first person", and aims
+	//    through the camera's free-look offset, as ACC did.
+	// Nothing else in the game is touched. When no shot fits (creatures, dragons, cramped spots)
+	// the game's own camera and ACC's lock-on run instead.
 
-	struct ShotState
+	constexpr float kTurnDebounce = 0.17f;	// NPC quiet this long = the player's turn (ACC: 10 frames)
+	constexpr float kProbeMargin = 10.0f;	// the view check reaches this far past the camera
+	constexpr float kSubjectDrift = 50.0f;	// subject moved this far since the cut: cut again
+
+	struct Director
 	{
-		UInt32		ownerHandle = 0;	// camera owner the current shot belongs to, 0 = none yet
-		Shots::Kind	kind = Shots::kClassic;
-		NiPoint3	camPos;				// placed shots: held camera position
-		NiPoint3	subjectAnchor;		// placed shots: subject position at the cut
+		bool		active = false;
+		bool		npcSpeaking = false;	// whose turn it is (debounced)
+		bool		npcWasTalking = false;	// NPC voice last frame, for line starts
+		float		quietTime = 0.0f;
+		Shots::Kind	kind = Shots::kNone;	// kNone: no placed shot, the game camera runs
+		bool		subjectIsNpc = false;
+		NiPoint3	camPos;
+		NiPoint3	subjectAnchor;
+		float		aimRise = 0.0f;
+		bool		snapAim = false;
+		int			linesSinceCut = 0;
+		int			cutEveryLines = 0;		// 0 = no line cuts
+		float		shotTime = 0.0f;
+		float		timedCutAt = 0.0f;		// 0 = no timed cut
 	};
 
-	static ShotState g_shot;
-	static bool g_snapNextZoom = false;	// next classic zoom change is a cut: apply it instantly
+	static Director g_director;
+
+	static float WrapPi(float a)
+	{
+		while (a < -PI)
+			a += 2.0f * PI;
+		while (a > PI)
+			a -= 2.0f * PI;
+		return a;
+	}
 
 	// instant FOV change (cuts), instead of SetZoom's few-frame lerp
 	static void SnapZoom(float targetFOV)
@@ -1005,55 +862,16 @@ namespace Tralala
 		camera->firstPersonFOV = targetFOV;
 	}
 
-	// Computes a placed shot of `subject` from `owner`'s side of the eyeline. Returns false when
-	// the shot can't be used here (creature/dragon, unusual distance, view blocked); the caller
-	// then falls back to Classic.
-	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* owner, Actor* subject,
-		NiPoint3* outPos, float* outFOV)
+	static bool HeadPos(Actor* actor, NiPoint3* out)
 	{
-		const Shots::Spec& spec = Shots::GetSpec(kind);
-
-		if (subject->IsFlyingActor() || owner->IsFlyingActor())
-			return false;
-
-		NiPoint3 subjectHead, ownerHead;
 		bool unused = true;
-		if (!subject->GetTargetHeadNodePosition(&subjectHead, &unused))
-			return false;	// no head node: creature, keep ACC's creature handling
-		unused = true;
-		if (!owner->GetTargetHeadNodePosition(&ownerHead, &unused))
-			return false;
+		return actor->GetTargetHeadNodePosition(out, &unused);
+	}
 
-		float dx = ownerHead.x - subjectHead.x;
-		float dy = ownerHead.y - subjectHead.y;
-		float eyeline = sqrtf(dx * dx + dy * dy);
-		if (eyeline < 40.0f || eyeline > 400.0f)
-			return false;
-
-		// u: subject -> owner; r: the owner's right (owner faces the subject)
-		float ux = dx / eyeline, uy = dy / eyeline;
-		float rx = -uy, ry = ux;
-
-		// same side of the eyeline as ACC's over-the-shoulder offset
-		float side = Settings::fAddOverShoulderPosX < 0.0f ? -1.0f : 1.0f;
-
-		float dist = spec.distFrac * eyeline;
-		if (dist < spec.minDist) dist = spec.minDist;
-		if (dist > spec.maxDist) dist = spec.maxDist;
-		if (dist > 0.6f * eyeline) dist = 0.6f * eyeline;	// stay clear of the owner
-		if (dist < 40.0f)
-			return false;
-
-		float yaw = spec.yawDeg * PI / 180.0f;
-		float dirX = ux * cosf(yaw) + rx * side * sinf(yaw);
-		float dirY = uy * cosf(yaw) + ry * side * sinf(yaw);
-
-		NiPoint3 pos;
-		pos.x = subjectHead.x + dirX * dist;
-		pos.y = subjectHead.y + dirY * dist;
-		pos.z = subjectHead.z + spec.rise;
-
-		// the subject must be visible from there: same cast ACC uses for its own shot
+	// Can the subject be seen from pos? The same cast ACC used for its own shots, reaching a
+	// little past the camera so it doesn't end up flush against a wall.
+	static bool ViewClear(PlayerCamera* camera, Actor* subject, const NiPoint3& subjectHead, const NiPoint3& pos)
+	{
 		void* world = subject->GetbhkWorldM();
 		if (!world)
 			return false;
@@ -1061,13 +879,100 @@ namespace Tralala
 		NiPoint3 from = subjectHead;
 		from.x = subject->pos.x;
 		from.y = subject->pos.y;
+
+		NiPoint3 delta = pos - from;
+		float len = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
 		NiPoint3 to = pos;
+		if (len > 0.001f)
+			to = pos + delta * (kProbeMargin / len);
+
 		Havok::hkpRootCdPoint resultInfo;
 		Actor* resultActor = nullptr;
-		if (camera->GetClosestPoint(world, &from, &to, &resultInfo, &resultActor, 1.0f))
+		return !camera->GetClosestPoint(world, &from, &to, &resultInfo, &resultActor, 1.0f);
+	}
+
+	// Computes shot `kind` of `subject`. False when it can't be used here: creature/dragon (no
+	// head node / flying), unusual distance, or the view is blocked.
+	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* listener, Actor* subject,
+		NiPoint3* outPos, float* outFOV)
+	{
+		const Shots::Spec& spec = Shots::GetSpec(kind);
+
+		if (subject->IsFlyingActor() || listener->IsFlyingActor())
 			return false;
 
-		float fov = roundf((atanf(Settings::f3rdZoom * spec.frameScale / dist) * 2.0f) * 180.0f / PI);
+		NiPoint3 subjectHead, listenerHead;
+		if (!HeadPos(subject, &subjectHead) || !HeadPos(listener, &listenerHead))
+			return false;
+
+		float dx = listenerHead.x - subjectHead.x;
+		float dy = listenerHead.y - subjectHead.y;
+		float eyeline = sqrtf(dx * dx + dy * dy);
+		if (eyeline < 40.0f || eyeline > 400.0f)
+			return false;
+
+		// u: subject -> listener; r: the listener's right (the listener faces the subject)
+		float ux = dx / eyeline, uy = dy / eyeline;
+		float rx = -uy, ry = ux;
+
+		NiPoint3 pos;
+		bool found = false;
+
+		if (spec.anchor == Shots::Anchor::kListener)
+		{
+			// ACC's shot: pulled in when the room is tight, down to ACC's "fake first person"
+			for (float scale : { 1.0f, 0.5f })
+			{
+				float back = spec.back * scale;
+				float lateral = spec.lateral * scale * spec.side;
+				pos.x = listenerHead.x + ux * back + rx * lateral;
+				pos.y = listenerHead.y + uy * back + ry * lateral;
+				pos.z = listenerHead.z + spec.rise;
+
+				if (ViewClear(camera, subject, subjectHead, pos))
+				{
+					found = true;
+					break;
+				}
+			}
+
+			if (!found)
+			{
+				pos.x = listenerHead.x - ux * 10.0f;	// just in front of the listener's eyes
+				pos.y = listenerHead.y - uy * 10.0f;
+				pos.z = listenerHead.z + 4.0f;
+				found = ViewClear(camera, subject, subjectHead, pos);
+			}
+		}
+		else
+		{
+			float dist = spec.lateral * eyeline;
+			if (dist < spec.minDist) dist = spec.minDist;
+			if (dist > spec.maxDist) dist = spec.maxDist;
+			if (dist > 0.6f * eyeline) dist = 0.6f * eyeline;	// stay clear of the listener
+			if (dist < 40.0f)
+				return false;
+
+			float yaw = spec.back * PI / 180.0f;
+			float dirX = ux * cosf(yaw) + rx * spec.side * sinf(yaw);
+			float dirY = uy * cosf(yaw) + ry * spec.side * sinf(yaw);
+
+			pos.x = subjectHead.x + dirX * dist;
+			pos.y = subjectHead.y + dirY * dist;
+			pos.z = subjectHead.z + spec.rise;
+
+			found = ViewClear(camera, subject, subjectHead, pos);
+		}
+
+		if (!found)
+			return false;
+
+		NiPoint3 toSubject = subjectHead - pos;
+		float dist = sqrtf(toSubject.x * toSubject.x + toSubject.y * toSubject.y + toSubject.z * toSubject.z);
+		if (dist < 1.0f)
+			return false;
+
+		float fov = roundf((atanf(kThirdFrame * spec.frameScale / dist) * 2.0f) * 180.0f / PI);
 		if (fov < 20.0f) fov = 20.0f;
 		if (fov > 80.0f) fov = 80.0f;
 
@@ -1076,535 +981,250 @@ namespace Tralala
 		return true;
 	}
 
-	static void CutToClassic(bool* snapRotation, float* curDistance)
+	static void ResetCutCounters(Director& d)
 	{
-		g_shot.kind = Shots::kClassic;
-		*snapRotation = true;
-		*curDistance = 0.0f;		// classic zoom recomputes ...
-		g_snapNextZoom = true;		// ... and lands instantly
+		d.linesSinceCut = 0;
+		d.shotTime = 0.0f;
+
+		d.cutEveryLines = Settings::iCutEveryMinLines > 0 ?
+			Shots::RandomInt(Settings::iCutEveryMinLines, (std::max)(Settings::iCutEveryMinLines, Settings::iCutEveryMaxLines)) : 0;
+
+		d.timedCutAt = Settings::fTimedCutMin > 0.0f ?
+			Shots::RandomFloat(Settings::fTimedCutMin, (std::max)(Settings::fTimedCutMin, Settings::fTimedCutMax)) : 0.0f;
 	}
 
-	// Called every frame of the switch process. Picks a shot at each cut (owner change) and
-	// holds it. Returns true when a placed shot owns this frame (tps->camPos written).
-	static bool UpdateShot(ThirdPersonState* tps, PlayerCamera* camera, Actor* owner, Actor* subject,
-		bool* snapRotation, float* curDistance)
+	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
 	{
-		if (g_shot.ownerHandle != camera->cameraRefHandle)
+		Director& d = g_director;
+
+		bool subjectIsNpc = d.npcSpeaking;	// film whoever is speaking
+		Actor* subject = subjectIsNpc ? npc : static_cast<Actor*>(player);
+		Actor* listener = subjectIsNpc ? static_cast<Actor*>(player) : npc;
+
+		// no repeats: the same type on the same person is not a cut
+		bool sameSubject = d.kind != Shots::kNone && d.subjectIsNpc == subjectIsNpc;
+
+		bool allowed[Shots::kCount];
+		for (int i = 0; i < Shots::kCount; i++)
+			allowed[i] = !(sameSubject && i == d.kind);
+
+		Shots::Kind kind;
+		NiPoint3 pos;
+		float fov = 0.0f;
+		while ((kind = Shots::Pick(allowed)) != Shots::kNone)
 		{
-			g_shot.ownerHandle = camera->cameraRefHandle;
+			if (PlaceShot(kind, camera, listener, subject, &pos, &fov))
+				break;
+			allowed[kind] = false;
+		}
 
-			Shots::Kind kind = Shots::Pick(g_shot.kind);
-			NiPoint3 pos;
-			float fov = 0.0f;
+		ResetCutCounters(d);
 
-			if (kind != Shots::kClassic && PlaceShot(kind, camera, owner, subject, &pos, &fov))
+		if (kind == Shots::kNone && sameSubject)
+			return;	// nothing else fits: keep the current shot
+
+		d.kind = kind;
+		d.subjectIsNpc = subjectIsNpc;
+
+		if (kind == Shots::kNone)
+		{
+			g_thirdDistance = 0.0f;	// game camera: ACC's zoom recomputes
+			return;
+		}
+
+		d.camPos = pos;
+		d.subjectAnchor = subject->pos;
+		d.aimRise = Shots::GetSpec(kind).aimRise;
+		d.snapAim = true;
+		SnapZoom(fov);
+	}
+
+	// Aims the camera at target through its free-look offset (ACC's math): snaps after a cut,
+	// then follows the subject's small movements smoothly.
+	static void Aim(ThirdPersonState* tps, PlayerCamera* camera, PlayerCharacter* player, const NiPoint3& target, bool* snap)
+	{
+		NiPoint3 delta = target - tps->camPos;
+
+		float xy = sqrtf(delta.x * delta.x + delta.y * delta.y);
+		float rotZ = atan2f(delta.x, delta.y);
+		float rotX = atan2f(delta.z, xy);
+
+		float camRotX = tps->diffRotX - player->rot.x;
+		float diffZ = WrapPi(rotZ - camera->camRotZ);
+		float diffX = WrapPi(rotX - camRotX);
+
+		if (*snap)
+		{
+			if (fabsf(diffX) < 0.001f && fabsf(diffZ) < 0.001f)
+				*snap = false;
+		}
+		else
+		{
+			float follow = *(float*)g_deltaTimeAddr * 2.0f;	// ~0.5 s to catch up
+			if (follow > 1.0f) follow = 1.0f;
+			diffZ *= follow;
+			diffX *= follow;
+		}
+
+		tps->diffRotZ += diffZ;
+		tps->diffRotX += diffX;
+	}
+
+	// One directed frame. True when a placed shot owns the camera (tps->camPos written).
+	static bool DirectorFrame(ThirdPersonState* tps, PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
+	{
+		Director& d = g_director;
+		MenuTopicManager* mtm = MenuTopicManager::GetSingleton();
+		float dt = *(float*)g_deltaTimeAddr;
+
+		bool npcTalking = npc->IsTalking();
+		bool npcTurn = (npcTalking || mtm->unk70) && !mtm->unkB9;	// ACC's "the NPC is speaking"
+		bool cut = false;
+		bool lineStarted = false;
+
+		if (!d.active)
+		{
+			d = Director();
+			d.active = true;
+			d.npcSpeaking = npcTurn;
+			d.npcWasTalking = npcTalking;
+			g_viewLeft = false;
+			cut = true;
+		}
+		else
+		{
+			if (npcTurn)
 			{
-				g_shot.kind = kind;
-				g_shot.camPos = pos;
-				g_shot.subjectAnchor = subject->pos;
-				*snapRotation = true;
-				SnapZoom(fov);
+				d.quietTime = 0.0f;
+				if (!d.npcSpeaking)
+				{
+					d.npcSpeaking = true;
+					cut = true;			// turn change
+				}
+				else if (npcTalking && !d.npcWasTalking)
+					lineStarted = true;	// next line of the same turn
 			}
 			else
 			{
-				CutToClassic(snapRotation, curDistance);
+				d.quietTime += dt;
+				if (d.npcSpeaking && d.quietTime >= kTurnDebounce)
+				{
+					d.npcSpeaking = false;
+					cut = true;			// turn change: the player's turn
+				}
+			}
+
+			d.npcWasTalking = npcTalking;
+
+			if (g_viewLeft)
+			{
+				g_viewLeft = false;
+				cut = true;				// back from first person
 			}
 		}
 
-		if (g_shot.kind == Shots::kClassic)
-			return false;
+		d.shotTime += dt;
 
-		// subject walked off: one cut back to ACC's shot for the rest of this turn
-		NiPoint3 moved = subject->pos - g_shot.subjectAnchor;
-		if (moved.x * moved.x + moved.y * moved.y > 50.0f * 50.0f)
+		if (!cut && lineStarted && d.cutEveryLines > 0)
 		{
-			CutToClassic(snapRotation, curDistance);
-			return false;
+			d.linesSinceCut++;
+			if (d.linesSinceCut >= d.cutEveryLines && d.shotTime >= Settings::fMinShotTime)
+				cut = true;
 		}
 
-		tps->camPos = g_shot.camPos;
+		// long line: never while the player is choosing
+		if (!cut && d.timedCutAt > 0.0f && d.npcSpeaking && npcTalking && d.shotTime >= d.timedCutAt)
+			cut = true;
+
+		Actor* subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
+
+		if (!cut && d.kind != Shots::kNone)
+		{
+			NiPoint3 moved = subject->pos - d.subjectAnchor;
+			if (moved.x * moved.x + moved.y * moved.y > kSubjectDrift * kSubjectDrift)
+				cut = true;
+		}
+
+		if (cut)
+		{
+			Cut(camera, player, npc);
+			subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
+		}
+
+		if (d.kind == Shots::kNone)
+			return false;
+
+		tps->camPos = d.camPos;
+
+		NiPoint3 target;
+		subject->GetTargetNeckPosition(&target);
+		target.z += d.aimRise;
+		Aim(tps, camera, player, target, &d.snapAim);
+
 		return true;
 	}
 
-	static void ResetShot()
-	{
-		g_shot = ShotState();
-		g_snapNextZoom = false;
-	}
-
-	// classic zoom: instant right after a cut, ACC's lerp otherwise
-	static void ClassicZoom(float targetFOV)
-	{
-		if (g_snapNextZoom)
-		{
-			g_snapNextZoom = false;
-			SnapZoom(targetFOV);
-		}
-		else
-			SetZoom(targetFOV);
-	}
-
-	// TO DO - FIX THE FECKIN' CAMERA COLLISION
 	void TPCamProcessCollision_Hook(ThirdPersonState* tps)
 	{
-		if (!Settings::bSwitchTarget)
-			return tps->ProcessCameraCollision();
-
 		PlayerCharacter* player = PlayerCharacter::GetSingleton();
 		PlayerCamera* camera = (PlayerCamera*)tps->camera;
+		MenuTopicManager* mtm = MenuTopicManager::GetSingleton();
 
-		static bool isPCCollided = false;
-		static bool isNPCCollided = false;
 		static bool isFade = false;
-		static bool pcRotate = true;
-		static bool npcRotate = true;
-		static float curDistance = 0.0f;
-		static float pcHeight = 0.0f;
-		static float npcHeight = 0.0f;
 
-		if (MenuTopicManager::GetSingleton()->isInDialogueState && g_refTarget && player->parentCell)
+		bool inConversation = g_zoom && g_lock && g_refTarget && mtm && mtm->isInDialogueState &&
+			player->parentCell && camera->cameraRefHandle == PlayerRefHandle && ViewEnabled(camera);
+
+		if (!inConversation)
 		{
-			if (camera->cameraRefHandle != PlayerRefHandle)
-			{
-				if (g_refTarget->movementCtrlNPC)
-				{
-					MovementControllerNPC* movementCtrl = g_refTarget->movementCtrlNPC;
-
-					BSFixedString intfc("IMovementSetGoal");
-
-					IMovementInterface* movementIntfc = movementCtrl->QueryMovementInterface(intfc);
-					if (movementIntfc)
-					{
-						IMovementSetGoal* setGoal = (IMovementSetGoal*)movementIntfc;
-						UInt32 unkVar = *(UInt32*)(setGoal + 0x6);
-
-						if (unkVar != 3)
-							setGoal->ClearPathingRequest();
-					}
-				}
-
-				pcRotate = true;
-
-				// UCC: camera on the NPC, filming the player
-				bool placedShot = UpdateShot(tps, camera, g_refTarget, player, &npcRotate, &curDistance);
-
-				NiPoint3 targetHeadPos;
-				bool targetHeadPosRet = false;
-				if (!player->GetTargetHeadNodePosition(&targetHeadPos, &targetHeadPosRet))
-					player->GetMarkerPosition(&targetHeadPos);
-
-				NiPoint3 headPos;
-				bool headPosRet = true;
-				if (!g_refTarget->GetTargetHeadNodePosition(&headPos, &headPosRet))
-				{
-					headPosRet = false;
-					g_refTarget->GetMarkerPosition(&headPos);
-				}
-
-				NiPoint3 resultPos;
-				resultPos = tps->camPos;
-
-				targetHeadPos.x = player->pos.x;
-				targetHeadPos.y = player->pos.y;
-
-				Havok::hkpRootCdPoint resultInfo;
-				Actor* resultActor = nullptr;
-
-				// same guard as the NPC branch below: the physics world can be null during transitions
-				auto playerWorld = player->GetbhkWorldM();
-				if (!placedShot && playerWorld && camera->GetClosestPoint(playerWorld, &targetHeadPos, &resultPos, &resultInfo,
-					&resultActor, 1.0f))
-				{
-#if 0
-					NiAVObject* niObject = resultInfo.hkpCollidableB->GetNiObject();
-					if (niObject)
-					{
-						_MESSAGE("__PLAYER__ name %s",
-							niObject->m_name);
-					}
-
-#endif
-
-					isPCCollided = true;
-				}
-
-				if (isPCCollided && !placedShot)
-				{
-					NiPoint3 offset(Settings::fHumanCamOffsetX,
-						Settings::fHumanCamOffsetY,
-						Settings::fHumanCamOffsetZ);
-					if (!headPosRet)
-					{
-						offset.x = Settings::fCreatureCamOffsetX;
-						offset.y = Settings::fCreatureCamOffsetY;
-						offset.z = Settings::fCreatureCamOffsetZ;
-					}
-
-					// make sure the camera's owner has 3d loaded
-					if (g_refTarget->loadedState && g_refTarget->loadedState->node)
-					{
-						NiPoint3 ret;
-						ret = g_refTarget->loadedState->node->m_worldTransform.rot * offset;
-						tps->camPos = headPos + ret;
-					}
-					else
-					{
-						// either this or resultPos
-						// however, i prefer fake first person instead of collision pos
-						tps->camPos = headPos;
-					}
-				}
-
-				NiPoint3 targetPos;
-				player->GetTargetNeckPosition(&targetPos);
-
-				if (!player->IsSneaking() && player->actorState.IsWeaponDrawn())
-				{
-					if (pcHeight <= 0.0f)
-						pcHeight = targetPos.z - player->pos.z;
-
-					targetPos.x = player->pos.x;
-					targetPos.y = player->pos.y;
-					targetPos.z = player->pos.z + pcHeight;
-				}
-
-				if (placedShot)
-					targetPos.z += Shots::GetSpec(g_shot.kind).aimRise;
-
-				NiPoint3 deltaPos = targetPos - tps->camPos;
-
-				float xy = sqrtf(deltaPos.x * deltaPos.x + deltaPos.y * deltaPos.y);
-				float rotZ = atan2f(deltaPos.x, deltaPos.y);
-				float rotX = atan2f(deltaPos.z, xy);
-
-				while (rotZ < 0.0f)
-					rotZ += 2.0f * PI;
-				while (rotZ > 2.0f * PI)
-					rotZ -= 2.0f * PI;
-				while (rotX < -PI)
-					rotX += 2.0f * PI;
-				while (rotX > PI)
-					rotX -= 2.0f * PI;
-
-				float camRotX = tps->diffRotX - g_refTarget->rot.x;
-				float diffAngleX = 0.0f;
-				float diffAngleZ = 0.0f;
-				float origDiffAngleX = rotX - camRotX;
-				float origDiffAngleZ = rotZ - camera->camRotZ;
-
-				if (npcRotate)
-				{
-					diffAngleX = rotX - camRotX;
-					diffAngleZ = rotZ - camera->camRotZ;
-
-					while (diffAngleZ < -PI)
-						diffAngleZ += 2.0f * PI;
-					while (diffAngleZ > PI)
-						diffAngleZ -= 2.0f * PI;
-					while (diffAngleX < -PI)
-						diffAngleX += 2.0f * PI;
-					while (diffAngleX > PI)
-						diffAngleX -= 2.0f * PI;
-				}
-
-				float distance = camera->GetDistanceWithTargetBone(player, false);
-				if (!placedShot && abs(curDistance - distance) >= 10.0f)
-				{
-					float newFOV = roundf((atanf(Settings::f3rdZoom / distance) * 2.0f) * 180.0f / PI);
-					if (newFOV < 30.0f)
-						newFOV = 30.0f;
-
-					ClassicZoom(newFOV);
-					curDistance = distance;
-				}
-
-				if (fabs(diffAngleX) < 0.001f && fabs(diffAngleZ) < 0.001f)
-				{
-					npcRotate = false;
-
-					while (origDiffAngleZ < -PI)
-						origDiffAngleZ += 2.0f * PI;
-					while (origDiffAngleZ > PI)
-						origDiffAngleZ -= 2.0f * PI;
-					while (origDiffAngleX < -PI)
-						origDiffAngleX += 2.0f * PI;
-					while (origDiffAngleX > PI)
-						origDiffAngleX -= 2.0f * PI;
-
-					float mult = (*(float*)g_deltaTimeAddr * 60.f);
-
-					if (camera->IsInCameraView(&targetPos, PlayerCamera::KRotate_Stop))
-					{
-						constexpr float speed = 1.0f / 90.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-					else if (camera->IsInCameraView(&targetPos, PlayerCamera::kRotate_Slow))
-					{
-						constexpr float speed = 1.0f / 60.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-					else
-					{
-						constexpr float speed = 1.0f / 30.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-				}
-
-				tps->diffRotZ += diffAngleZ;
-				tps->diffRotX += diffAngleX;
-
-				isNPCCollided = false;
-
-				return;
-			}
-			else
-			{
-
-				NiPoint3 targetHeadPos;
-				bool targetHeadPosRet = true;
-				if (!g_refTarget->GetTargetHeadNodePosition(&targetHeadPos, &targetHeadPosRet))
-				{
-					targetHeadPosRet = false;
-					g_refTarget->GetMarkerPosition(&targetHeadPos);
-				}
-
-				NiPoint3 headPos;
-				bool headPosRet = false;
-				if (player->GetTargetHeadNodePosition(&headPos, &headPosRet))
-					player->GetMarkerPosition(&headPos);
-
-				NiPoint3 resultPos;
-				resultPos = tps->camPos;
-
-				targetHeadPos.x = g_refTarget->pos.x;
-				targetHeadPos.y = g_refTarget->pos.y;
-
-				Havok::hkpRootCdPoint resultInfo;
-				Actor* resultActor = nullptr;
-
-				// Make sure the world is valid before testing - If an actor is deleted during a converstaion, the world
-				// can become null, causing a crash.
-				auto world = g_refTarget->GetbhkWorldM();
-				if (world && camera->GetClosestPoint(world, &targetHeadPos, &resultPos, &resultInfo,
-					&resultActor, 1.0f))
-				{
-#if 0
-					NiAVObject* niObject = resultInfo.hkpCollidableB->GetNiObject();
-					if (niObject)
-					{
-						_MESSAGE("__NPC__ name %s",
-							niObject->m_name);
-					}
-#endif
-					isNPCCollided = true;
-
-				}
-
-				if (!g_processSwitch)
-				{
-					isPCCollided = false;
-					isNPCCollided = false;
-					pcRotate = true;
-					npcRotate = true;
-					curDistance = 0.0f;
-					ResetShot();	// UCC: before the first switch, ACC's intro shot runs as is
-
-					if (camera->objectFadeHandle == PlayerRefHandle)
-					{
-						isFade = true;
-						return tps->ProcessCameraCollision();
-					}
-
-					if (!isFade)
-						return tps->ProcessCameraCollision();
-
-					NiPoint3 offset(Settings::fHumanCamOffsetX,
-						Settings::fHumanCamOffsetY,
-						Settings::fHumanCamOffsetZ);
-
-					// make sure the camera's owner has 3d loaded
-					if (player->loadedState && player->loadedState->node)
-					{
-						NiPoint3 ret;
-						ret = player->loadedState->node->m_worldTransform.rot * offset;
-						tps->camPos = headPos + ret;
-					}
-					else
-					{
-						// either this or resultPos
-						// however, i prefer fake first person instead of collision pos
-						tps->camPos = headPos;
-					}
-
-					return;
-				}
-
-				npcRotate = true;
-
-				// UCC: camera on the player, filming the NPC
-				bool placedShot = UpdateShot(tps, camera, player, g_refTarget, &pcRotate, &curDistance);
-
-				if (isNPCCollided && !placedShot)
-				{
-					NiPoint3 offset(Settings::fHumanCamOffsetX,
-						Settings::fHumanCamOffsetY,
-						Settings::fHumanCamOffsetZ);
-
-					// make sure the camera's owner has 3d loaded
-					if (player->loadedState && player->loadedState->node)
-					{
-						NiPoint3 ret;
-						ret = player->loadedState->node->m_worldTransform.rot * offset;
-						tps->camPos = headPos + ret;
-					}
-					else
-					{
-						// either this or resultPos
-						// however, i prefer fake first person instead of collision pos
-						tps->camPos = headPos;
-					}
-				}
-
-				NiPoint3 targetPos;
-				g_refTarget->GetTargetNeckPosition(&targetPos);
-
-				if (!g_refTarget->IsSneaking() && g_refTarget->actorState.IsWeaponDrawn() && targetHeadPosRet)
-				{
-					if (npcHeight <= 0.0f)
-						npcHeight = targetPos.z - g_refTarget->pos.z;
-
-					targetPos.x = g_refTarget->pos.x;
-					targetPos.y = g_refTarget->pos.y;
-					targetPos.z = g_refTarget->pos.z + npcHeight;
-				}
-
-				if (placedShot)
-					targetPos.z += Shots::GetSpec(g_shot.kind).aimRise;
-
-				NiPoint3 deltaPos = targetPos - tps->camPos;
-
-				float xy = sqrtf(deltaPos.x * deltaPos.x + deltaPos.y * deltaPos.y);
-				float rotZ = atan2f(deltaPos.x, deltaPos.y);
-				float rotX = atan2f(deltaPos.z, xy);
-
-				while (rotZ < 0.0f)
-					rotZ += 2.0f * PI;
-				while (rotZ > 2.0f * PI)
-					rotZ -= 2.0f * PI;
-				while (rotX < -PI)
-					rotX += 2.0f * PI;
-				while (rotX > PI)
-					rotX -= 2.0f * PI;
-
-				float camRotX = tps->diffRotX - player->rot.x;
-				float diffAngleX = 0.0f;
-				float diffAngleZ = 0.0f;
-				float origDiffAngleX = rotX - camRotX;
-				float origDiffAngleZ = rotZ - camera->camRotZ;
-
-				if (pcRotate)
-				{
-					diffAngleX = rotX - camRotX;
-					diffAngleZ = rotZ - camera->camRotZ;
-
-					while (diffAngleZ < -PI)
-						diffAngleZ += 2.0f * PI;
-					while (diffAngleZ > PI)
-						diffAngleZ -= 2.0f * PI;
-					while (diffAngleX < -PI)
-						diffAngleX += 2.0f * PI;
-					while (diffAngleX > PI)
-						diffAngleX -= 2.0f * PI;
-				}
-
-				float distance = camera->GetDistanceWithTargetBone(g_refTarget, false);
-				if (!placedShot && abs(curDistance - distance) >= 10.0f)
-				{
-					float prefDist = Settings::f3rdZoom;
-
-					if (g_refTarget->IsFlyingActor())
-						prefDist = Settings::fDragonZoom;
-
-					float newFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
-					if (newFOV < 30.0f)
-						newFOV = 30.0f;
-
-					ClassicZoom(newFOV);
-					curDistance = distance;
-				}
-
-				if (fabs(diffAngleX) < 0.001f && fabs(diffAngleZ) < 0.001f)
-				{
-					pcRotate = false;
-
-					while (origDiffAngleZ < -PI)
-						origDiffAngleZ += 2.0f * PI;
-					while (origDiffAngleZ > PI)
-						origDiffAngleZ -= 2.0f * PI;
-					while (origDiffAngleX < -PI)
-						origDiffAngleX += 2.0f * PI;
-					while (origDiffAngleX > PI)
-						origDiffAngleX -= 2.0f * PI;
-
-					float mult = (*(float*)g_deltaTimeAddr * 60.f);
-
-					if (camera->IsInCameraView(&targetPos, PlayerCamera::KRotate_Stop))
-					{
-						constexpr float speed = 1.0f / 90.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-					else if (camera->IsInCameraView(&targetPos, PlayerCamera::kRotate_Slow))
-					{
-						constexpr float speed = 1.0f / 60.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-					else
-					{
-						constexpr float speed = 1.0f / 30.f;
-
-						diffAngleX = origDiffAngleX * speed * mult;
-						diffAngleZ = origDiffAngleZ * speed * mult;
-					}
-				}
-
-				tps->diffRotZ += diffAngleZ;
-				tps->diffRotX += diffAngleX;
-
-				g_diffRotX = tps->diffRotX;
-				isPCCollided = false;
-
-				return;
-			}
+			isFade = false;
+			g_director.active = false;
+			g_shotPlaced = false;
+			return tps->ProcessCameraCollision();
 		}
 
-		isFade = false;
-		isPCCollided = false;
-		isNPCCollided = false;
-		pcRotate = true;
-		npcRotate = true;
-		curDistance = 0.0f;
-		pcHeight = 0.0f;
-		npcHeight = 0.0f;
-		ResetShot();
+		if (!g_directing)
+		{
+			g_director.active = false;
+			g_shotPlaced = false;
 
-		return tps->ProcessCameraCollision();
+			// opening (ACC): if the game starts fading the player out because the room is too
+			// tight, look from the player's eyes instead ("fake first person")
+			if (camera->objectFadeHandle == PlayerRefHandle)
+			{
+				isFade = true;
+				return tps->ProcessCameraCollision();
+			}
+
+			if (!isFade)
+				return tps->ProcessCameraCollision();
+
+			NiPoint3 headPos;
+			if (!HeadPos(player, &headPos))
+				player->GetMarkerPosition(&headPos);
+
+			if (player->loadedState && player->loadedState->node)
+			{
+				NiPoint3 offset(0.0f, 5.0f, 5.0f);	// ACC's shipped iHumanCamOffset
+				tps->camPos = headPos + player->loadedState->node->m_worldTransform.rot * offset;
+			}
+			else
+				tps->camPos = headPos;
+
+			return;
+		}
+
+		g_shotPlaced = DirectorFrame(tps, camera, player, g_refTarget);
+		if (!g_shotPlaced)
+			return tps->ProcessCameraCollision();
 	}
 
 	bool CameraProcessCollision_Hook(PlayerCamera* camera, NiPoint3* camPos, bool isFade)
 	{
 		PlayerCharacter* player = PlayerCharacter::GetSingleton();
 
-		if (Settings::bSwitchTarget && MenuTopicManager::GetSingleton()->isInDialogueState
+		// the director films close to the player: keep the player from being faded out (ACC)
+		if (g_zoom && MenuTopicManager::GetSingleton()->isInDialogueState
 			&& g_refTarget && camera->cameraRefHandle == PlayerRefHandle && player->processManager)
 		{
 			if (camera->objectFadeHandle == PlayerRefHandle)
@@ -1630,7 +1250,8 @@ namespace Tralala
 	{
 		PlayerCamera* camera = (PlayerCamera*)tps->camera;
 
-		if (Settings::bSwitchTarget && MenuTopicManager::GetSingleton()->isInDialogueState
+		// free look during the conversation, so the camera can be aimed apart from the player (ACC)
+		if (g_zoom && MenuTopicManager::GetSingleton()->isInDialogueState
 			&& g_refTarget /*&& (!camera->isWeapSheathed || camera->cameraRefHandle != PlayerRefHandle)*/)
 		{
 			freeLook = true;
@@ -1702,21 +1323,6 @@ namespace Tralala
 			player->SetIsNPCAnimVar(true);
 	}
 
-	// UCC: the game's switch-to-first-person functions return without doing anything unless the
-	// camera is attached to the player. With bSwitchTarget the camera is attached to the dialogue
-	// target half of the time, so POV-switch mods (e.g. "press F during dialogue") only worked on
-	// the player's turn. Re-attach the camera to the player first; outside that state: no-op.
-	void BeforeFirstPersonHook(PlayerCamera* camera)
-	{
-		if (!Settings::bSwitchTarget || !g_refTarget || camera->cameraRefHandle == PlayerRefHandle)
-			return;
-
-		MenuTopicManager* mtm = MenuTopicManager::GetSingleton();
-		if (!mtm || !mtm->isInDialogueState)
-			return;
-
-		camera->SetCameraTarget(PlayerCharacter::GetSingleton());
-	}
 }
 
 extern "C"
@@ -1933,9 +1539,7 @@ extern "C"
 
 					mov(cl, al);
 
-					mov(rax, Settings::bLockOn);
-					test(al, al);
-					je(normal);
+					// UCC: lock-on is always on (bLockOn removed)
 
 					push(rcx);
 					push(rdx);
@@ -2366,60 +1970,6 @@ extern "C"
 				return false;
 		}
 
-
-		// UCC: let POV-switch requests work while the camera is attached to the dialogue target
-		{
-			struct InstallHookBeforeFirstPerson_Code : Xbyak::CodeGenerator {
-				InstallHookBeforeFirstPerson_Code(void* buf, uintptr_t funcAddr, uintptr_t hookAddr) : Xbyak::CodeGenerator(4096, buf)
-				{
-					Xbyak::Label retnLabel;
-					Xbyak::Label funcLabel;
-
-					// function entry: rsp is 8 mod 16; 4 pushes + 0x28 keeps the call aligned
-					push(rcx);
-					push(rdx);
-					push(r8);
-					push(r9);
-					sub(rsp, 0x28);
-
-					call(ptr[rip + funcLabel]);	// rcx = PlayerCamera*
-
-					add(rsp, 0x28);
-					pop(r9);
-					pop(r8);
-					pop(rdx);
-					pop(rcx);
-
-					push(rbx);			// overwritten code
-					sub(rsp, 0x20);
-					jmp(ptr[rip + retnLabel]);
-
-					L(funcLabel);
-					dq(funcAddr);
-
-					L(retnLabel);
-					dq(hookAddr + 0x6);
-				}
-			};
-
-			static const BYTE expectedPrologue[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 };	// push rbx; sub rsp, 20h
-
-			for (uintptr_t hookAddr : { Tralala::g_forceFirstPersonAddr, g_toFirstPersonAddr })
-			{
-				if (!hookAddr || memcmp((void*)hookAddr, expectedPrologue, sizeof(expectedPrologue)) != 0)
-				{
-					_MESSAGE("POV switch hook skipped: unexpected code at %p", (void*)hookAddr);
-					continue;
-				}
-
-				void* codeBuf = g_localTrampoline.StartAlloc();
-				InstallHookBeforeFirstPerson_Code code(codeBuf, GetFnAddr(Tralala::BeforeFirstPersonHook), hookAddr);
-				g_localTrampoline.EndAlloc(code.getCurr());
-
-				if (!g_branchTrampoline.Write6Branch(hookAddr, uintptr_t(code.getCode())))
-					return false;
-			}
-		}
 
 		Menus::InstallHook();
 		Graphics::InstallHook();
