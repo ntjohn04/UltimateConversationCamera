@@ -136,8 +136,7 @@ namespace Tralala
 	// UCC: ACC's framing constant for third person (was u3rdZoom): half-height in game units
 	// framed at the subject's distance
 	constexpr float kThirdFrame = 75.0f;
-	constexpr float kFirstPersonAimDrop = 6.0f;
-	static int g_openingTrace = 0;	// debug: opening frames logged so far	// first person: aim this far below the target bone
+	constexpr float kFirstPersonAimDrop = 6.0f;	// first person: aim this far below the target bone
 
 	// UCC: third person runs in two phases. The opening is ACC's turn toward the NPC with the
 	// game camera; then the director places shots. The camera stays attached to the player.
@@ -277,8 +276,6 @@ namespace Tralala
 			g_directing = false;
 			g_shotPlaced = false;
 			g_viewLeft = false;
-			g_openingTrace = 0;
-
 			// UCC: no forced POV and no change to the game's camera settings: the conversation is
 			// filmed in whichever view the player is in (POV switch mods work as usual)
 			if (camera->IsCameraFirstPerson())
@@ -295,11 +292,6 @@ namespace Tralala
 			}
 			else
 			{
-				if (tps)
-					DebugLog("opening from: free look yaw %.1f pitch %.1f (%s) | fov %.1f | zoom %.2f | shoulder %.0f %.0f",
-						tps->diffRotZ * 180.0f / PI, tps->diffRotX * 180.0f / PI, tps->isFreeLook ? "on" : "off",
-						camera->worldFOV, tps->curPosY, tps->fOverShoulderPosX, tps->fOverShoulderPosZ);
-
 				float prefDist = actor->IsFlyingActor() ? Settings::fDragonZoom : kThirdFrame;
 				float distance = camera->GetDistanceWithTargetBone(actor, false);
 				float thisFOV = roundf((atanf(prefDist / distance) * 2.0f) * 180.0f / PI);
@@ -1462,16 +1454,6 @@ namespace Tralala
 				}
 				else
 					tps->camPos = headPos;
-			}
-
-			// debug: the first opening frames, to pin down the hitch reported with SmoothCam
-			if (Settings::bDebug && g_openingTrace < 6)
-			{
-				DebugLog("opening frame %d: cam %.0f %.0f %.0f | free look yaw %.1f pitch %.1f (%s) | fov %.1f | zoom %.2f | shoulder %.0f %.0f",
-					g_openingTrace, tps->camPos.x, tps->camPos.y, tps->camPos.z,
-					tps->diffRotZ * 180.0f / PI, tps->diffRotX * 180.0f / PI, tps->isFreeLook ? "on" : "off",
-					camera->worldFOV, tps->curPosY, tps->fOverShoulderPosX, tps->fOverShoulderPosZ);
-				g_openingTrace++;
 			}
 
 			g_openingCamPos = tps->camPos;
