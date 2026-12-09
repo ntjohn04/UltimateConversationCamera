@@ -105,7 +105,6 @@ namespace Tralala
 			if (topicListHolder.GetDisplayInfo(&displayInfo))
 			{
 				MenuTopicManager* mtm = MenuTopicManager::GetSingleton();
-				PlayerCamera* camera = PlayerCamera::GetSingleton();
 
 				//GFxValue greetingState(0);
 				//GFxValue topicShownState(1);
@@ -114,34 +113,14 @@ namespace Tralala
 				GFxValue curState;
 				view->GetVariable(&curState, "_root.DialogueMenu_mc.eMenuState");
 
-				// UCC: time the topic list has been held back only because the camera hasn't
-				// switched to the target yet; past the limit, show it anyway (never lose topics)
-				static float hiddenForCameraTime = 0.0f;
-				constexpr float kTopicFallbackTime = 2.0f;
-
+				// UCC: hide the topics only while the NPC greets or speaks a line, camera agnostic.
+				// ACC also held them back until the camera had switched to the target; that tied
+				// the menu to the camera (POV toggles, other camera mods) and could hide topics
+				// for seconds, so it is gone: when in doubt, topics are shown.
 				if ((curState.GetType() == 3 && curState.data.number == 0) || (mtm->unk70 && !mtm->unkB9))
 				{
-					hiddenForCameraTime = 0.0f;
 					view->SetVariable("_root.DialogueMenu_mc.eMenuState", &topicClickedState, 0);
 					displayInfo.SetVisible(false);
-				}
-				else if (Settings::bSwitchTarget && (Settings::bForceThirdPerson || camera->IsCameraThirdPerson()))
-				{
-					bool topicsWaiting = curState.GetType() == 3 && curState.data.number == 1;
-
-					if (camera->cameraRefHandle == PlayerRefHandle)
-					{
-						if (topicsWaiting)
-							hiddenForCameraTime += *(float*)g_deltaTimeAddr;
-
-						displayInfo.SetVisible(topicsWaiting && hiddenForCameraTime >= kTopicFallbackTime);
-					}
-					else
-					{
-						hiddenForCameraTime = 0.0f;
-						if (topicsWaiting)
-							displayInfo.SetVisible(true);
-					}
 				}
 				else
 				{
