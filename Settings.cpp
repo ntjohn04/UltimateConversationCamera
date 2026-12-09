@@ -13,9 +13,9 @@ int		Settings::uLetterBoxThickness = 175;
 int		Settings::uLetterBoxSpeed = 5;
 bool	Settings::bHeadTracking = true;
 bool	Settings::bConversationHT = true;
-bool	Settings::bLetterBox = true;
+bool	Settings::bLetterBox = false;
 bool	Settings::bHideDialogueMenu = true;
-bool	Settings::bEnableHUDMessagePositioning = true;
+bool	Settings::bEnableHUDMessagePositioning = false;
 bool	Settings::bDisableInFirstPerson = false;
 bool	Settings::bDisableInThirdPerson = false;
 
@@ -27,6 +27,12 @@ int		Settings::iShotCloseUpRight = 1;
 int		Settings::iShotCloseUpLeft = 1;
 int		Settings::iShotLowAngleRight = 1;
 int		Settings::iShotLowAngleLeft = 1;
+int		Settings::iShotWideOverShoulderRight = 1;
+int		Settings::iShotWideOverShoulderLeft = 1;
+int		Settings::iShotLongRight = 1;
+int		Settings::iShotLongLeft = 1;
+int		Settings::iShotTwoShotRight = 1;
+int		Settings::iShotTwoShotLeft = 1;
 
 int		Settings::iCutEveryMinLines = 2;
 int		Settings::iCutEveryMaxLines = 3;
@@ -73,12 +79,12 @@ void Settings::Load()
 	Settings::fDragonZoom = (float)ReadInt(s, L"uDragonZoom", 125);
 	Settings::bHeadTracking = ReadInt(s, L"bHeadTracking", 1) != 0;
 	Settings::bConversationHT = ReadInt(s, L"bConversationHT", 1) != 0;
-	Settings::bLetterBox = ReadInt(s, L"bLetterBox", 1) != 0;
+	Settings::bLetterBox = ReadInt(s, L"bLetterBox", 0) != 0;
 	Settings::uLetterBoxThickness = ReadInt(s, L"uLetterBoxThickness", 175);
 	Settings::uLetterBoxSpeed = ReadInt(s, L"uLetterBoxSpeed", 5);
 	Settings::fMessagePosX = ReadFloat(s, L"iMessagePosX", -601.0f);
 	Settings::fMessagePosY = ReadFloat(s, L"iMessagePosY", -400.0f);
-	Settings::bEnableHUDMessagePositioning = ReadInt(s, L"bEnableHUDMessagePositioning", 1) != 0;
+	Settings::bEnableHUDMessagePositioning = ReadInt(s, L"bEnableHUDMessagePositioning", 0) != 0;
 	Settings::bHideDialogueMenu = ReadInt(s, L"bHideDialogueMenu", 1) != 0;
 	Settings::bDisableInFirstPerson = ReadInt(s, L"bDisableInFirstPerson", 0) != 0;
 	Settings::bDisableInThirdPerson = ReadInt(s, L"bDisableInThirdPerson", 0) != 0;
@@ -92,6 +98,12 @@ void Settings::Load()
 	Settings::iShotCloseUpLeft = ReadInt(sh, L"iShotCloseUpLeft", 1);
 	Settings::iShotLowAngleRight = ReadInt(sh, L"iShotLowAngleRight", 1);
 	Settings::iShotLowAngleLeft = ReadInt(sh, L"iShotLowAngleLeft", 1);
+	Settings::iShotWideOverShoulderRight = ReadInt(sh, L"iShotWideOverShoulderRight", 1);
+	Settings::iShotWideOverShoulderLeft = ReadInt(sh, L"iShotWideOverShoulderLeft", 1);
+	Settings::iShotLongRight = ReadInt(sh, L"iShotLongRight", 1);
+	Settings::iShotLongLeft = ReadInt(sh, L"iShotLongLeft", 1);
+	Settings::iShotTwoShotRight = ReadInt(sh, L"iShotTwoShotRight", 1);
+	Settings::iShotTwoShotLeft = ReadInt(sh, L"iShotTwoShotLeft", 1);
 
 	const wchar_t* c = L"Cuts";
 	Settings::iCutEveryMinLines = ReadInt(c, L"iCutEveryMinLines", 2);

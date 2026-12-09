@@ -26,6 +26,12 @@ struct Settings
 	static int		iShotCloseUpLeft;
 	static int		iShotLowAngleRight;
 	static int		iShotLowAngleLeft;
+	static int		iShotWideOverShoulderRight;
+	static int		iShotWideOverShoulderLeft;
+	static int		iShotLongRight;
+	static int		iShotLongLeft;
+	static int		iShotTwoShotRight;
+	static int		iShotTwoShotLeft;
 
 	// [Cuts]
 	static int		iCutEveryMinLines;	// new shot every N-M NPC lines within a turn, 0 = off

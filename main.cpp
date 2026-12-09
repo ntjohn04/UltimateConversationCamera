@@ -819,7 +819,8 @@ namespace Tralala
 
 	constexpr float kTurnDebounce = 0.17f;	// NPC quiet this long = the player's turn (ACC: 10 frames)
 	constexpr float kProbeMargin = 10.0f;	// the view check reaches this far past the camera
-	constexpr float kSubjectDrift = 50.0f;	// subject moved this far since the cut: cut again
+	constexpr float kActorDrift = 50.0f;	// either person moved this far since the cut: cut again
+	constexpr float kListenerClear = 50.0f;	// shots from beyond the listener keep this far from them
 
 	struct Director
 	{
@@ -827,10 +828,14 @@ namespace Tralala
 		bool		npcSpeaking = false;	// whose turn it is (debounced)
 		bool		npcWasTalking = false;	// NPC voice last frame, for line starts
 		float		quietTime = 0.0f;
-		Shots::Kind	kind = Shots::kNone;	// kNone: no placed shot, the game camera runs
-		bool		subjectIsNpc = false;
+		bool		placed = false;			// a shot owns the camera (else the game camera runs)
+		Shots::Kind	kind = Shots::kNone;	// kNone while placed: the opening hold
+		bool		subjectIsNpc = false;	// who is filmed (pair shots: both)
+		bool		pair = false;
+		bool		heldTurn = false;		// pair shot already held across one speaker change
 		NiPoint3	camPos;
-		NiPoint3	subjectAnchor;
+		NiPoint3	npcAnchor;
+		NiPoint3	playerAnchor;
 		float		aimRise = 0.0f;
 		bool		snapAim = false;
 		int			linesSinceCut = 0;
@@ -840,6 +845,11 @@ namespace Tralala
 	};
 
 	static Director g_director;
+
+	// the opening's last camera position, handed to the director so its first shot is exactly
+	// what was on screen (no jump at the handoff)
+	static NiPoint3 g_openingCamPos;
+	static bool g_openingCamValid = false;
 
 	static float WrapPi(float a)
 	{
@@ -868,20 +878,25 @@ namespace Tralala
 		return actor->GetTargetHeadNodePosition(out, &unused);
 	}
 
-	// Can the subject be seen from pos? The same cast ACC used for its own shots, reaching a
-	// little past the camera so it doesn't end up flush against a wall.
-	static bool ViewClear(PlayerCamera* camera, Actor* subject, const NiPoint3& subjectHead, const NiPoint3& pos)
+	static float Length(const NiPoint3& v)
 	{
-		void* world = subject->GetbhkWorldM();
+		return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+	}
+
+	// Can `who` be seen from pos? The same cast ACC used for its own shots, reaching a little past
+	// the camera so it doesn't end up flush against a wall.
+	static bool ViewClear(PlayerCamera* camera, Actor* who, const NiPoint3& head, const NiPoint3& pos)
+	{
+		void* world = who->GetbhkWorldM();
 		if (!world)
 			return false;
 
-		NiPoint3 from = subjectHead;
-		from.x = subject->pos.x;
-		from.y = subject->pos.y;
+		NiPoint3 from = head;
+		from.x = who->pos.x;
+		from.y = who->pos.y;
 
 		NiPoint3 delta = pos - from;
-		float len = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+		float len = Length(delta);
 		NiPoint3 to = pos;
 		if (len > 0.001f)
 			to = pos + delta * (kProbeMargin / len);
@@ -891,19 +906,39 @@ namespace Tralala
 		return !camera->GetClosestPoint(world, &from, &to, &resultInfo, &resultActor, 1.0f);
 	}
 
-	// Computes shot `kind` of `subject`. False when it can't be used here: creature/dragon (no
-	// head node / flying), unusual distance, or the view is blocked.
-	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* listener, Actor* subject,
+	// A bow or crossbow (and its quiver) sits on the back and fills the frame of a shot over the
+	// right shoulder. Read-only look at the equipped weapon.
+	static bool CarriesBow(Actor* actor)
+	{
+		for (bool left : { false, true })
+		{
+			// the game function returns whatever is in that hand (a spell too): check the form type
+			TESObjectWEAP* weap = actor->GetEquippedWeapon(left);
+			if (weap && weap->formType == kFormType_Weapon && (weap->gameData.type == TESObjectWEAP::GameData::kType_Bow ||
+				weap->gameData.type == TESObjectWEAP::GameData::kType_CrossBow))
+				return true;
+		}
+		return false;
+	}
+
+	// Computes shot `kind`. False when it can't be used here: creature/dragon (no head node /
+	// flying), unusual distance, or the view is blocked.
+	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* player, Actor* npc, bool subjectIsNpc,
 		NiPoint3* outPos, float* outFOV)
 	{
 		const Shots::Spec& spec = Shots::GetSpec(kind);
 
-		if (subject->IsFlyingActor() || listener->IsFlyingActor())
+		if (player->IsFlyingActor() || npc->IsFlyingActor())
 			return false;
 
-		NiPoint3 subjectHead, listenerHead;
-		if (!HeadPos(subject, &subjectHead) || !HeadPos(listener, &listenerHead))
+		NiPoint3 playerHead, npcHead;
+		if (!HeadPos(player, &playerHead) || !HeadPos(npc, &npcHead))
 			return false;
+
+		Actor* subject = subjectIsNpc ? npc : player;
+		Actor* listener = subjectIsNpc ? player : npc;
+		const NiPoint3& subjectHead = subjectIsNpc ? npcHead : playerHead;
+		const NiPoint3& listenerHead = subjectIsNpc ? playerHead : npcHead;
 
 		float dx = listenerHead.x - subjectHead.x;
 		float dy = listenerHead.y - subjectHead.y;
@@ -917,14 +952,15 @@ namespace Tralala
 
 		NiPoint3 pos;
 		bool found = false;
+		float fov = 0.0f;
 
 		if (spec.anchor == Shots::Anchor::kListener)
 		{
-			// ACC's shot: pulled in when the room is tight, down to ACC's "fake first person"
+			// pulled in when the room is tight; ACC's shot goes down to its "fake first person"
 			for (float scale : { 1.0f, 0.5f })
 			{
-				float back = spec.back * scale;
-				float lateral = spec.lateral * scale * spec.side;
+				float back = spec.dist * scale;
+				float lateral = spec.offset * scale * spec.side;
 				pos.x = listenerHead.x + ux * back + rx * lateral;
 				pos.y = listenerHead.y + uy * back + ry * lateral;
 				pos.z = listenerHead.z + spec.rise;
@@ -936,7 +972,7 @@ namespace Tralala
 				}
 			}
 
-			if (!found)
+			if (!found && kind <= Shots::kOverShoulderLeft)
 			{
 				pos.x = listenerHead.x - ux * 10.0f;	// just in front of the listener's eyes
 				pos.y = listenerHead.y - uy * 10.0f;
@@ -944,16 +980,19 @@ namespace Tralala
 				found = ViewClear(camera, subject, subjectHead, pos);
 			}
 		}
-		else
+		else if (spec.anchor == Shots::Anchor::kSubject)
 		{
-			float dist = spec.lateral * eyeline;
+			float dist = spec.dist * eyeline;
 			if (dist < spec.minDist) dist = spec.minDist;
 			if (dist > spec.maxDist) dist = spec.maxDist;
-			if (dist > 0.6f * eyeline) dist = 0.6f * eyeline;	// stay clear of the listener
+
+			bool between = spec.dist < 1.0f;	// between the two, or from beyond the listener
+			if (between && dist > 0.6f * eyeline)
+				dist = 0.6f * eyeline;			// stay clear of the listener
 			if (dist < 40.0f)
 				return false;
 
-			float yaw = spec.back * PI / 180.0f;
+			float yaw = spec.angle * PI / 180.0f;
 			float dirX = ux * cosf(yaw) + rx * spec.side * sinf(yaw);
 			float dirY = uy * cosf(yaw) + ry * spec.side * sinf(yaw);
 
@@ -961,18 +1000,57 @@ namespace Tralala
 			pos.y = subjectHead.y + dirY * dist;
 			pos.z = subjectHead.z + spec.rise;
 
+			if (!between && Length(pos - listenerHead) < kListenerClear)
+				return false;
+
 			found = ViewClear(camera, subject, subjectHead, pos);
+		}
+		else	// kPair: both people, side-on; frame of reference is the player's, so it doesn't
+		{		// depend on who is speaking
+			float px = playerHead.x - npcHead.x;
+			float py = playerHead.y - npcHead.y;
+			float pairDist = sqrtf(px * px + py * py);
+			px /= pairDist;
+			py /= pairDist;
+			float sx = -py, sy = px;	// the player's right (the player faces the NPC)
+
+			float yaw = spec.angle * PI / 180.0f;
+			float dirX = sx * spec.side * cosf(yaw) + px * sinf(yaw);
+			float dirY = sy * spec.side * cosf(yaw) + py * sinf(yaw);
+
+			NiPoint3 mid = (playerHead + npcHead) * 0.5f;
+			float halfExtent = pairDist * 0.5f + spec.frame;
+
+			for (float tryFov : { spec.fov, spec.fov + 20.0f })	// further back, or closer and wider
+			{
+				float dist = halfExtent / tanf(tryFov * 0.5f * PI / 180.0f);
+				if (dist < 60.0f)
+					dist = 60.0f;
+
+				pos.x = mid.x + dirX * dist;
+				pos.y = mid.y + dirY * dist;
+				pos.z = mid.z + spec.rise;
+
+				if (ViewClear(camera, npc, npcHead, pos) && ViewClear(camera, player, playerHead, pos))
+				{
+					found = true;
+					fov = roundf((atanf(halfExtent / dist) * 2.0f) * 180.0f / PI);
+					break;
+				}
+			}
 		}
 
 		if (!found)
 			return false;
 
-		NiPoint3 toSubject = subjectHead - pos;
-		float dist = sqrtf(toSubject.x * toSubject.x + toSubject.y * toSubject.y + toSubject.z * toSubject.z);
-		if (dist < 1.0f)
-			return false;
+		if (spec.anchor != Shots::Anchor::kPair)
+		{
+			float dist = Length(subjectHead - pos);
+			if (dist < 1.0f)
+				return false;
+			fov = roundf((atanf(kThirdFrame * spec.frame / dist) * 2.0f) * 180.0f / PI);
+		}
 
-		float fov = roundf((atanf(kThirdFrame * spec.frameScale / dist) * 2.0f) * 180.0f / PI);
 		if (fov < 20.0f) fov = 20.0f;
 		if (fov > 80.0f) fov = 80.0f;
 
@@ -993,54 +1071,70 @@ namespace Tralala
 			Shots::RandomFloat(Settings::fTimedCutMin, (std::max)(Settings::fTimedCutMin, Settings::fTimedCutMax)) : 0.0f;
 	}
 
+	static void Hold(Director& d, PlayerCharacter* player, Actor* npc)
+	{
+		d.npcAnchor = npc->pos;
+		d.playerAnchor = player->pos;
+		d.heldTurn = false;
+		ResetCutCounters(d);
+	}
+
 	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
 	{
 		Director& d = g_director;
 
 		bool subjectIsNpc = d.npcSpeaking;	// film whoever is speaking
-		Actor* subject = subjectIsNpc ? npc : static_cast<Actor*>(player);
 		Actor* listener = subjectIsNpc ? static_cast<Actor*>(player) : npc;
 
-		// no repeats: the same type on the same person is not a cut
-		bool sameSubject = d.kind != Shots::kNone && d.subjectIsNpc == subjectIsNpc;
+		// no repeats: the same type on the same person (or the same pair shot) is not a cut
+		bool repeat = d.placed && d.kind != Shots::kNone && (d.pair || d.subjectIsNpc == subjectIsNpc);
+		bool bow = CarriesBow(listener);
 
 		bool allowed[Shots::kCount];
 		for (int i = 0; i < Shots::kCount; i++)
-			allowed[i] = !(sameSubject && i == d.kind);
+		{
+			const Shots::Spec& spec = Shots::GetSpec((Shots::Kind)i);
+			allowed[i] = !(repeat && i == d.kind) &&
+				!(bow && spec.anchor == Shots::Anchor::kListener && spec.side > 0.0f);
+		}
 
 		Shots::Kind kind;
 		NiPoint3 pos;
 		float fov = 0.0f;
 		while ((kind = Shots::Pick(allowed)) != Shots::kNone)
 		{
-			if (PlaceShot(kind, camera, listener, subject, &pos, &fov))
+			if (PlaceShot(kind, camera, player, npc, subjectIsNpc, &pos, &fov))
 				break;
 			allowed[kind] = false;
 		}
 
-		ResetCutCounters(d);
-
-		if (kind == Shots::kNone && sameSubject)
-			return;	// nothing else fits: keep the current shot
+		if (kind == Shots::kNone && d.placed && (repeat || d.kind == Shots::kNone) &&
+			(d.pair || d.subjectIsNpc == subjectIsNpc))
+		{
+			ResetCutCounters(d);	// nothing else fits: keep the current shot
+			return;
+		}
 
 		d.kind = kind;
+		d.placed = kind != Shots::kNone;
 		d.subjectIsNpc = subjectIsNpc;
+		d.pair = Shots::IsPair(kind);
+		Hold(d, player, npc);
 
-		if (kind == Shots::kNone)
+		if (!d.placed)
 		{
 			g_thirdDistance = 0.0f;	// game camera: ACC's zoom recomputes
 			return;
 		}
 
 		d.camPos = pos;
-		d.subjectAnchor = subject->pos;
 		d.aimRise = Shots::GetSpec(kind).aimRise;
 		d.snapAim = true;
 		SnapZoom(fov);
 	}
 
 	// Aims the camera at target through its free-look offset (ACC's math): snaps after a cut,
-	// then follows the subject's small movements smoothly.
+	// then follows small movements smoothly.
 	static void Aim(ThirdPersonState* tps, PlayerCamera* camera, PlayerCharacter* player, const NiPoint3& target, bool* snap)
 	{
 		NiPoint3 delta = target - tps->camPos;
@@ -1070,7 +1164,13 @@ namespace Tralala
 		tps->diffRotX += diffX;
 	}
 
-	// One directed frame. True when a placed shot owns the camera (tps->camPos written).
+	static bool Drifted(const NiPoint3& now, const NiPoint3& then)
+	{
+		NiPoint3 moved = now - then;
+		return moved.x * moved.x + moved.y * moved.y > kActorDrift * kActorDrift;
+	}
+
+	// One directed frame. True when a shot owns the camera (tps->camPos written).
 	static bool DirectorFrame(ThirdPersonState* tps, PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
 	{
 		Director& d = g_director;
@@ -1080,6 +1180,7 @@ namespace Tralala
 		bool npcTalking = npc->IsTalking();
 		bool npcTurn = (npcTalking || mtm->unk70) && !mtm->unkB9;	// ACC's "the NPC is speaking"
 		bool cut = false;
+		bool turnChanged = false;
 		bool lineStarted = false;
 
 		if (!d.active)
@@ -1089,7 +1190,19 @@ namespace Tralala
 			d.npcSpeaking = npcTurn;
 			d.npcWasTalking = npcTalking;
 			g_viewLeft = false;
-			cut = true;
+
+			if (g_openingCamValid)
+			{
+				// first shot: hold what the opening showed (the NPC from behind the player)
+				d.placed = true;
+				d.subjectIsNpc = true;
+				d.camPos = g_openingCamPos;
+				Hold(d, player, npc);
+			}
+			else
+				cut = true;
+
+			g_openingCamValid = false;
 		}
 		else
 		{
@@ -1099,7 +1212,7 @@ namespace Tralala
 				if (!d.npcSpeaking)
 				{
 					d.npcSpeaking = true;
-					cut = true;			// turn change
+					turnChanged = true;
 				}
 				else if (npcTalking && !d.npcWasTalking)
 					lineStarted = true;	// next line of the same turn
@@ -1110,7 +1223,7 @@ namespace Tralala
 				if (d.npcSpeaking && d.quietTime >= kTurnDebounce)
 				{
 					d.npcSpeaking = false;
-					cut = true;			// turn change: the player's turn
+					turnChanged = true;	// the player's turn
 				}
 			}
 
@@ -1121,6 +1234,15 @@ namespace Tralala
 				g_viewLeft = false;
 				cut = true;				// back from first person
 			}
+		}
+
+		if (turnChanged)
+		{
+			// a pair shot belongs to nobody: it may stay through one speaker change
+			if (d.placed && d.pair && !d.heldTurn)
+				d.heldTurn = true;
+			else
+				cut = true;
 		}
 
 		d.shotTime += dt;
@@ -1136,28 +1258,30 @@ namespace Tralala
 		if (!cut && d.timedCutAt > 0.0f && d.npcSpeaking && npcTalking && d.shotTime >= d.timedCutAt)
 			cut = true;
 
-		Actor* subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
-
-		if (!cut && d.kind != Shots::kNone)
-		{
-			NiPoint3 moved = subject->pos - d.subjectAnchor;
-			if (moved.x * moved.x + moved.y * moved.y > kSubjectDrift * kSubjectDrift)
-				cut = true;
-		}
+		if (!cut && d.placed && (Drifted(npc->pos, d.npcAnchor) || Drifted(player->pos, d.playerAnchor)))
+			cut = true;
 
 		if (cut)
-		{
 			Cut(camera, player, npc);
-			subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
-		}
 
-		if (d.kind == Shots::kNone)
+		if (!d.placed)
 			return false;
 
 		tps->camPos = d.camPos;
 
 		NiPoint3 target;
-		subject->GetTargetNeckPosition(&target);
+		if (d.pair)
+		{
+			NiPoint3 npcNeck, playerNeck;
+			npc->GetTargetNeckPosition(&npcNeck);
+			player->GetTargetNeckPosition(&playerNeck);
+			target = (npcNeck + playerNeck) * 0.5f;
+		}
+		else
+		{
+			Actor* subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
+			subject->GetTargetNeckPosition(&target);
+		}
 		target.z += d.aimRise;
 		Aim(tps, camera, player, target, &d.snapAim);
 
@@ -1180,6 +1304,7 @@ namespace Tralala
 			isFade = false;
 			g_director.active = false;
 			g_shotPlaced = false;
+			g_openingCamValid = false;
 			return tps->ProcessCameraCollision();
 		}
 
@@ -1191,26 +1316,27 @@ namespace Tralala
 			// opening (ACC): if the game starts fading the player out because the room is too
 			// tight, look from the player's eyes instead ("fake first person")
 			if (camera->objectFadeHandle == PlayerRefHandle)
-			{
 				isFade = true;
-				return tps->ProcessCameraCollision();
-			}
 
-			if (!isFade)
-				return tps->ProcessCameraCollision();
-
-			NiPoint3 headPos;
-			if (!HeadPos(player, &headPos))
-				player->GetMarkerPosition(&headPos);
-
-			if (player->loadedState && player->loadedState->node)
-			{
-				NiPoint3 offset(0.0f, 5.0f, 5.0f);	// ACC's shipped iHumanCamOffset
-				tps->camPos = headPos + player->loadedState->node->m_worldTransform.rot * offset;
-			}
+			if (!isFade || camera->objectFadeHandle == PlayerRefHandle)
+				tps->ProcessCameraCollision();
 			else
-				tps->camPos = headPos;
+			{
+				NiPoint3 headPos;
+				if (!HeadPos(player, &headPos))
+					player->GetMarkerPosition(&headPos);
 
+				if (player->loadedState && player->loadedState->node)
+				{
+					NiPoint3 offset(0.0f, 5.0f, 5.0f);	// ACC's shipped iHumanCamOffset
+					tps->camPos = headPos + player->loadedState->node->m_worldTransform.rot * offset;
+				}
+				else
+					tps->camPos = headPos;
+			}
+
+			g_openingCamPos = tps->camPos;
+			g_openingCamValid = true;
 			return;
 		}
 
