@@ -73,7 +73,7 @@ const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
 		{
 			auto IntToHexString = [](int val)->std::string
 			{
-				char buf[2 * _MAX_INT_DIG];
+				char buf[8];
 
 				sprintf_s(buf, sizeof(buf), "%02x", val);
 				return (std::string(buf));

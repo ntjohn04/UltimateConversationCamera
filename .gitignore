@@ -346,3 +346,5 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+# MSBuild output of common_vc14 (OutDir uses Platform_PlatformToolset)
+/x64_v1*/
