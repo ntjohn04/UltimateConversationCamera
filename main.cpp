@@ -43,6 +43,9 @@ uintptr_t g_thirdCamHeightAddr = 0;
 uintptr_t g_thirdCamColAddr = 0;
 //uintptr_t g_thirdCamUpdateAddr = 0;
 uintptr_t g_camCollisionAddr = 0;
+uintptr_t g_toFirstPersonAddr = 0;	// UCC: PlayerCamera "to first person if POV toggle allowed"
+
+namespace Tralala { extern uintptr_t g_forceFirstPersonAddr; }
 
 void MainGetAddresses()
 {
@@ -112,6 +115,10 @@ void MainGetAddresses()
 
 	const std::array<BYTE, 11> camColPattern = { 0xF3, 0x0F, 0x11, 0x5B, 0x08, 0x41, 0xB0, 0x01, 0x48, 0x8B, 0xD3 };
 	g_camCollisionAddr = (uintptr_t)scan_memory(camColPattern, 0xF, true);
+
+	// UCC: sibling of ForceFirstPerson that also checks whether POV toggling is allowed
+	const std::array<BYTE, 16> toFirstPattern = { 0x48, 0x8B, 0x81, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x39, 0x41, 0x28, 0x74, 0x2C, 0x48, 0x8B, 0x0D };
+	g_toFirstPersonAddr = (uintptr_t)scan_memory(toFirstPattern, 0x14, false);
 }
 
 
@@ -1511,6 +1518,22 @@ namespace Tralala
 		if (player && g_isNPC)
 			player->SetIsNPCAnimVar(true);
 	}
+
+	// UCC: the game's switch-to-first-person functions return without doing anything unless the
+	// camera is attached to the player. With bSwitchTarget the camera is attached to the dialogue
+	// target half of the time, so POV-switch mods (e.g. "press F during dialogue") only worked on
+	// the player's turn. Re-attach the camera to the player first; outside that state: no-op.
+	void BeforeFirstPersonHook(PlayerCamera* camera)
+	{
+		if (!Settings::bSwitchTarget || !g_refTarget || camera->cameraRefHandle == PlayerRefHandle)
+			return;
+
+		MenuTopicManager* mtm = MenuTopicManager::GetSingleton();
+		if (!mtm || !mtm->isInDialogueState)
+			return;
+
+		camera->SetCameraTarget(PlayerCharacter::GetSingleton());
+	}
 }
 
 extern "C"
@@ -2160,6 +2183,60 @@ extern "C"
 				return false;
 		}
 
+
+		// UCC: let POV-switch requests work while the camera is attached to the dialogue target
+		{
+			struct InstallHookBeforeFirstPerson_Code : Xbyak::CodeGenerator {
+				InstallHookBeforeFirstPerson_Code(void* buf, uintptr_t funcAddr, uintptr_t hookAddr) : Xbyak::CodeGenerator(4096, buf)
+				{
+					Xbyak::Label retnLabel;
+					Xbyak::Label funcLabel;
+
+					// function entry: rsp is 8 mod 16; 4 pushes + 0x28 keeps the call aligned
+					push(rcx);
+					push(rdx);
+					push(r8);
+					push(r9);
+					sub(rsp, 0x28);
+
+					call(ptr[rip + funcLabel]);	// rcx = PlayerCamera*
+
+					add(rsp, 0x28);
+					pop(r9);
+					pop(r8);
+					pop(rdx);
+					pop(rcx);
+
+					push(rbx);			// overwritten code
+					sub(rsp, 0x20);
+					jmp(ptr[rip + retnLabel]);
+
+					L(funcLabel);
+					dq(funcAddr);
+
+					L(retnLabel);
+					dq(hookAddr + 0x6);
+				}
+			};
+
+			static const BYTE expectedPrologue[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 };	// push rbx; sub rsp, 20h
+
+			for (uintptr_t hookAddr : { Tralala::g_forceFirstPersonAddr, g_toFirstPersonAddr })
+			{
+				if (!hookAddr || memcmp((void*)hookAddr, expectedPrologue, sizeof(expectedPrologue)) != 0)
+				{
+					_MESSAGE("POV switch hook skipped: unexpected code at %p", (void*)hookAddr);
+					continue;
+				}
+
+				void* codeBuf = g_localTrampoline.StartAlloc();
+				InstallHookBeforeFirstPerson_Code code(codeBuf, GetFnAddr(Tralala::BeforeFirstPersonHook), hookAddr);
+				g_localTrampoline.EndAlloc(code.getCurr());
+
+				if (!g_branchTrampoline.Write6Branch(hookAddr, uintptr_t(code.getCode())))
+					return false;
+			}
+		}
 
 		Menus::InstallHook();
 		Graphics::InstallHook();
