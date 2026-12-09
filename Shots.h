@@ -14,7 +14,7 @@ namespace Tralala
 		enum Kind : int
 		{
 			kClassic = 0,
-			kMedium,	// chest-up, three-quarter angle
+			kProfile,	// chest-up, side-on
 			kCloseUp,	// shoulders-up, close to the eyeline
 			kLowAngle,	// chest-up from below
 			kCount
@@ -28,15 +28,17 @@ namespace Tralala
 			float maxDist;
 			float rise;			// camera height relative to the subject's head
 			float frameScale;	// half-height framed at the subject, fraction of u3rdZoom (ACC's framing)
+			float aimRise;		// aim point relative to the subject's neck (ACC aims at the neck)
 		};
 
 		inline const Spec& GetSpec(Kind kind)
 		{
 			static const Spec specs[kCount] = {
-				{  0.0f, 0.00f,  0.0f,   0.0f,   0.0f, 1.00f },	// classic (not placed)
-				{ 40.0f, 0.55f, 60.0f, 110.0f,  -5.0f, 0.60f },	// medium
-				{ 25.0f, 0.50f, 55.0f,  90.0f,  -3.0f, 0.35f },	// close-up
-				{ 30.0f, 0.55f, 60.0f, 110.0f, -35.0f, 0.65f },	// low angle
+				// yaw  distFrac minDist maxDist  rise  frame  aim
+				{  0.0f, 0.00f,  0.0f,   0.0f,   0.0f, 1.00f, 0.0f },	// classic (not placed)
+				{ 40.0f, 0.55f, 60.0f, 110.0f,  -5.0f, 0.60f, 0.0f },	// profile
+				{ 25.0f, 0.50f, 55.0f,  90.0f,  -3.0f, 0.42f, 8.0f },	// close-up: face centred, top of head in frame
+				{ 30.0f, 0.55f, 60.0f, 110.0f, -35.0f, 0.65f, 0.0f },	// low angle
 			};
 			return specs[kind];
 		}
@@ -47,7 +49,7 @@ namespace Tralala
 			switch (kind)
 			{
 			case kClassic:	w = Settings::iShotClassic; break;
-			case kMedium:	w = Settings::iShotMedium; break;
+			case kProfile:	w = Settings::iShotProfile; break;
 			case kCloseUp:	w = Settings::iShotCloseUp; break;
 			case kLowAngle:	w = Settings::iShotLowAngle; break;
 			default: break;

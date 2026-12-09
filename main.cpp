@@ -1268,6 +1268,9 @@ namespace Tralala
 					targetPos.z = player->pos.z + pcHeight;
 				}
 
+				if (placedShot)
+					targetPos.z += Shots::GetSpec(g_shot.kind).aimRise;
+
 				NiPoint3 deltaPos = targetPos - tps->camPos;
 
 				float xy = sqrtf(deltaPos.x * deltaPos.x + deltaPos.y * deltaPos.y);
@@ -1480,6 +1483,9 @@ namespace Tralala
 					targetPos.y = g_refTarget->pos.y;
 					targetPos.z = g_refTarget->pos.z + npcHeight;
 				}
+
+				if (placedShot)
+					targetPos.z += Shots::GetSpec(g_shot.kind).aimRise;
 
 				NiPoint3 deltaPos = targetPos - tps->camPos;
 

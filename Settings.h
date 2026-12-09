@@ -36,7 +36,7 @@ struct Settings
 
 	// UCC shots ([Shots] section): pick weight per shot type, 0 = never used
 	static int		iShotClassic;
-	static int		iShotMedium;
+	static int		iShotProfile;
 	static int		iShotCloseUp;
 	static int		iShotLowAngle;
 

@@ -19,7 +19,7 @@ bool	Settings::bDisableInThirdPerson = false;
 int		Settings::iDefaultWorldFOV = 0;
 int		Settings::iDefaultFirstFOV = 0;
 int		Settings::iShotClassic = 4;
-int		Settings::iShotMedium = 2;
+int		Settings::iShotProfile = 2;
 int		Settings::iShotCloseUp = 1;
 int		Settings::iShotLowAngle = 1;
 int		Settings::uLetterBoxThickness = 175;
@@ -96,7 +96,7 @@ void Settings::Load()
 	Settings::iDefaultFirstFOV = GetPrivateProfileInt(L"Settings", L"iDefaultFirstFOV", 0, thisPath.c_str());
 
 	Settings::iShotClassic = GetPrivateProfileInt(L"Shots", L"iShotClassic", 4, thisPath.c_str());
-	Settings::iShotMedium = GetPrivateProfileInt(L"Shots", L"iShotMedium", 2, thisPath.c_str());
+	Settings::iShotProfile = GetPrivateProfileInt(L"Shots", L"iShotProfile", 2, thisPath.c_str());
 	Settings::iShotCloseUp = GetPrivateProfileInt(L"Shots", L"iShotCloseUp", 1, thisPath.c_str());
 	Settings::iShotLowAngle = GetPrivateProfileInt(L"Shots", L"iShotLowAngle", 1, thisPath.c_str());
 	GetPrivateProfileString(L"Settings", L"iAddOverShoulderPosX", L"50", posX, 8, thisPath.c_str());
