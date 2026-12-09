@@ -34,6 +34,12 @@ int		Settings::iShotLongRight = 1;
 int		Settings::iShotLongLeft = 1;
 int		Settings::iShotTwoShotRight = 1;
 int		Settings::iShotTwoShotLeft = 1;
+int		Settings::iShotThreeQuarterRight = 1;
+int		Settings::iShotThreeQuarterLeft = 1;
+int		Settings::iShotHighAngleRight = 1;
+int		Settings::iShotHighAngleLeft = 1;
+int		Settings::iShotGroundLevelRight = 1;
+int		Settings::iShotGroundLevelLeft = 1;
 
 int		Settings::iCutEveryMinLines = 2;
 int		Settings::iCutEveryMaxLines = 3;
@@ -106,6 +112,12 @@ void Settings::Load()
 	Settings::iShotLongLeft = ReadInt(sh, L"iShotLongLeft", 1);
 	Settings::iShotTwoShotRight = ReadInt(sh, L"iShotTwoShotRight", 1);
 	Settings::iShotTwoShotLeft = ReadInt(sh, L"iShotTwoShotLeft", 1);
+	Settings::iShotThreeQuarterRight = ReadInt(sh, L"iShotThreeQuarterRight", 1);
+	Settings::iShotThreeQuarterLeft = ReadInt(sh, L"iShotThreeQuarterLeft", 1);
+	Settings::iShotHighAngleRight = ReadInt(sh, L"iShotHighAngleRight", 1);
+	Settings::iShotHighAngleLeft = ReadInt(sh, L"iShotHighAngleLeft", 1);
+	Settings::iShotGroundLevelRight = ReadInt(sh, L"iShotGroundLevelRight", 1);
+	Settings::iShotGroundLevelLeft = ReadInt(sh, L"iShotGroundLevelLeft", 1);
 
 	const wchar_t* c = L"Cuts";
 	Settings::iCutEveryMinLines = ReadInt(c, L"iCutEveryMinLines", 2);

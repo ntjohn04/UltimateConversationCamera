@@ -14,15 +14,16 @@ namespace Tralala
 {
 	namespace Shots
 	{
+		// Right/left versions sit next to each other: the mirror of a type is (kind ^ 1).
 		enum Kind : int
 		{
 			kOverShoulderRight = 0,		// ACC's shot: the speaker past the listener's shoulder
 			kOverShoulderLeft,
 			kProfileRight,				// chest-up, side-on
 			kProfileLeft,
-			kCloseUpRight,				// shoulders-up, near the eyeline
+			kCloseUpRight,				// shoulders-up, near the eyeline (accent)
 			kCloseUpLeft,
-			kLowAngleRight,				// chest-up from below
+			kLowAngleRight,				// chest-up from below (accent)
 			kLowAngleLeft,
 			kWideOverShoulderRight,		// loose over-the-shoulder, both bodies
 			kWideOverShoulderLeft,
@@ -30,6 +31,12 @@ namespace Tralala
 			kLongLeft,
 			kTwoShotRight,				// both, side-on; belongs to nobody (held across a speaker change)
 			kTwoShotLeft,
+			kThreeQuarterRight,			// clean single between over-the-shoulder and profile
+			kThreeQuarterLeft,
+			kHighAngleRight,			// the speaker from above (accent, longer conversations)
+			kHighAngleLeft,
+			kGroundLevelRight,			// both from near the ground, looking up (longer conversations)
+			kGroundLevelLeft,
 			kCount,
 			kNone = -1
 		};
@@ -55,27 +62,36 @@ namespace Tralala
 								// kPair: margin (units) around the two
 			float aimRise;		// aim point relative to the neck (ACC aims at the neck)
 			float fov;			// kPair: preferred FOV
+			int maxLines;		// accent shots: cut at the latest on this NPC line (0 = [Cuts] rule)
+			float maxTime;		// accent shots: while the player chooses, cut after this long (0 = [Cuts] rule)
+			int minCuts;		// rare shots: only after this many cuts in the conversation
 		};
 
 		inline const Spec& GetSpec(Kind kind)
 		{
 			using A = Anchor;
 			static const Spec specs[kCount] = {
-				//  anchor        side   angle   dist   offset  min     max     rise   frame  aim    fov
-				{ A::kListener,  1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f },	// over shoulder
-				{ A::kListener, -1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f },
-				{ A::kSubject,   1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f },	// profile
-				{ A::kSubject,  -1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f },
-				{ A::kSubject,   1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f },	// close-up
-				{ A::kSubject,  -1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f },
-				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f },	// low angle
-				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f },
-				{ A::kListener,  1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f },	// wide over shoulder
-				{ A::kListener, -1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f },
-				{ A::kSubject,   1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f },	// long
-				{ A::kSubject,  -1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f },
-				{ A::kPair,      1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f,   0.0f, 50.0f },	// two-shot
-				{ A::kPair,     -1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f,   0.0f, 50.0f },
+				//  anchor        side   angle   dist   offset  min     max     rise   frame  aim    fov    lines time  cuts
+				{ A::kListener,  1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, 0 },	// over shoulder
+				{ A::kListener, -1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, 0 },
+				{ A::kSubject,   1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, 0 },	// profile
+				{ A::kSubject,  -1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, 0 },
+				{ A::kSubject,   1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, 0 },	// close-up
+				{ A::kSubject,  -1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, 0 },
+				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, 0 },	// low angle
+				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, 0 },
+				{ A::kListener,  1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, 0 },	// wide over shoulder
+				{ A::kListener, -1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, 0 },
+				{ A::kSubject,   1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, 0 },	// long
+				{ A::kSubject,  -1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, 0 },
+				{ A::kPair,      1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, 0 },	// two-shot
+				{ A::kPair,     -1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, 0 },
+				{ A::kSubject,   1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, 0 },	// three-quarter
+				{ A::kSubject,  -1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, 0 },
+				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, 3 },	// high angle
+				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, 3 },
+				{ A::kPair,      1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, 4 },	// ground level
+				{ A::kPair,     -1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, 4 },
 			};
 			return specs[kind];
 		}
@@ -86,7 +102,8 @@ namespace Tralala
 				"OverShoulderRight", "OverShoulderLeft", "ProfileRight", "ProfileLeft",
 				"CloseUpRight", "CloseUpLeft", "LowAngleRight", "LowAngleLeft",
 				"WideOverShoulderRight", "WideOverShoulderLeft", "LongRight", "LongLeft",
-				"TwoShotRight", "TwoShotLeft",
+				"TwoShotRight", "TwoShotLeft", "ThreeQuarterRight", "ThreeQuarterLeft",
+				"HighAngleRight", "HighAngleLeft", "GroundLevelRight", "GroundLevelLeft",
 			};
 			return kind >= 0 && kind < kCount ? names[kind] : "(none)";
 		}
@@ -115,6 +132,12 @@ namespace Tralala
 			case kLongLeft:					w = Settings::iShotLongLeft; break;
 			case kTwoShotRight:				w = Settings::iShotTwoShotRight; break;
 			case kTwoShotLeft:				w = Settings::iShotTwoShotLeft; break;
+			case kThreeQuarterRight:		w = Settings::iShotThreeQuarterRight; break;
+			case kThreeQuarterLeft:			w = Settings::iShotThreeQuarterLeft; break;
+			case kHighAngleRight:			w = Settings::iShotHighAngleRight; break;
+			case kHighAngleLeft:			w = Settings::iShotHighAngleLeft; break;
+			case kGroundLevelRight:			w = Settings::iShotGroundLevelRight; break;
+			case kGroundLevelLeft:			w = Settings::iShotGroundLevelLeft; break;
 			default: break;
 			}
 			return w > 0 ? w : 0;

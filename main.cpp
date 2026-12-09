@@ -136,6 +136,7 @@ namespace Tralala
 	// UCC: ACC's framing constant for third person (was u3rdZoom): half-height in game units
 	// framed at the subject's distance
 	constexpr float kThirdFrame = 75.0f;
+	constexpr float kFirstPersonAimDrop = 12.0f;	// first person: aim this far below the target bone
 
 	// UCC: third person runs in two phases. The opening is ACC's turn toward the NPC with the
 	// game camera; then the director places shots. The camera stays attached to the player.
@@ -353,6 +354,11 @@ namespace Tralala
 		NiPoint3 pos;
 		camera->GetDistanceWithTargetBone(target, &pos);
 		controller->unk1C = 1;
+
+		// UCC: first person aims a little below the head, so the face isn't framed under a band
+		// of empty space
+		if (camera->IsCameraFirstPerson())
+			pos.z -= kFirstPersonAimDrop;
 
 		float xy, rotZ, rotX = 0.0f;
 
@@ -868,6 +874,7 @@ namespace Tralala
 		bool		pair = false;
 		bool		heldTurn = false;		// pair shot already held across one speaker change
 		bool		pairDone = false;		// ... and the speaker changed again
+		int			cutCount = 0;			// shots placed this conversation (rare shots wait for it)
 		NiPoint3	camPos;
 		NiPoint3	npcAnchor;
 		NiPoint3	playerAnchor;
@@ -939,21 +946,6 @@ namespace Tralala
 		Havok::hkpRootCdPoint resultInfo;
 		Actor* resultActor = nullptr;
 		return !camera->GetClosestPoint(world, &from, &to, &resultInfo, &resultActor, 1.0f);
-	}
-
-	// A bow or crossbow (and its quiver) sits on the back and fills the frame of a shot over the
-	// right shoulder. Read-only look at the equipped weapon.
-	static bool CarriesBow(Actor* actor)
-	{
-		for (bool left : { false, true })
-		{
-			// the game function returns whatever is in that hand (a spell too): check the form type
-			TESObjectWEAP* weap = actor->GetEquippedWeapon(left);
-			if (weap && weap->formType == kFormType_Weapon && (weap->gameData.type == TESObjectWEAP::GameData::kType_Bow ||
-				weap->gameData.type == TESObjectWEAP::GameData::kType_CrossBow))
-				return true;
-		}
-		return false;
 	}
 
 	// Computes shot `kind`. False when it can't be used here: creature/dragon (no head node /
@@ -1104,6 +1096,17 @@ namespace Tralala
 
 		d.timedCutAt = Settings::fTimedCutMin > 0.0f ?
 			Shots::RandomFloat(Settings::fTimedCutMin, (std::max)(Settings::fTimedCutMin, Settings::fTimedCutMax)) : 0.0f;
+
+		// accent shots (close-up, low and high angle) are brief: one line at most, and a short
+		// hold while the player chooses
+		if (d.placed && d.kind != Shots::kNone)
+		{
+			const Shots::Spec& spec = Shots::GetSpec(d.kind);
+			if (spec.maxLines > 0 && (d.cutEveryLines <= 0 || d.cutEveryLines > spec.maxLines))
+				d.cutEveryLines = spec.maxLines;
+			if (spec.maxTime > 0.0f && (d.timedCutAt <= 0.0f || d.timedCutAt > spec.maxTime))
+				d.timedCutAt = spec.maxTime;
+		}
 	}
 
 	static void Hold(Director& d, PlayerCharacter* player, Actor* npc)
@@ -1120,18 +1123,17 @@ namespace Tralala
 		Director& d = g_director;
 
 		bool subjectIsNpc = d.npcSpeaking;	// film whoever is speaking
-		Actor* listener = subjectIsNpc ? static_cast<Actor*>(player) : npc;
 
-		// no repeats: the same type on the same person (or the same pair shot) is not a cut
+		// no repeats: the same type on the same person (or the same pair shot) is not a cut, and
+		// neither is its mirror (only the side changes). Across a speaker change the mirror is
+		// the classic reverse shot and stays allowed.
 		bool repeat = d.placed && d.kind != Shots::kNone && (d.pair || d.subjectIsNpc == subjectIsNpc);
-		bool bow = CarriesBow(listener);
 
 		bool allowed[Shots::kCount];
 		for (int i = 0; i < Shots::kCount; i++)
 		{
-			const Shots::Spec& spec = Shots::GetSpec((Shots::Kind)i);
-			allowed[i] = !(repeat && i == d.kind) &&
-				!(bow && spec.anchor == Shots::Anchor::kListener && spec.side > 0.0f);
+			allowed[i] = !(repeat && (i == d.kind || i == (d.kind ^ 1))) &&
+				d.cutCount >= Shots::GetSpec((Shots::Kind)i).minCuts;	// rare shots: longer conversations
 		}
 
 		Shots::Kind kind;
@@ -1147,8 +1149,6 @@ namespace Tralala
 				skipped += std::string(skipped.empty() ? "" : ", ") + Shots::Name(kind);
 		}
 
-		if (Settings::bDebug && bow)
-			skipped += std::string(skipped.empty() ? "" : ", ") + "right shoulder shots (bow)";
 
 		const char* who = subjectIsNpc ? "NPC" : "player";
 
@@ -1178,6 +1178,7 @@ namespace Tralala
 		d.camPos = pos;
 		d.aimRise = Shots::GetSpec(kind).aimRise;
 		d.snapAim = true;
+		d.cutCount++;
 		SnapZoom(fov);
 
 		DebugLog("cut (%s): %s of %s, fov %.0f, next line cut after %d lines | skipped: %s", reason,

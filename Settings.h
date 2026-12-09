@@ -33,12 +33,18 @@ struct Settings
 	static int		iShotLongLeft;
 	static int		iShotTwoShotRight;
 	static int		iShotTwoShotLeft;
+	static int		iShotThreeQuarterRight;
+	static int		iShotThreeQuarterLeft;
+	static int		iShotHighAngleRight;
+	static int		iShotHighAngleLeft;
+	static int		iShotGroundLevelRight;
+	static int		iShotGroundLevelLeft;
 
 	// [Cuts]
 	static int		iCutEveryMinLines;	// new shot every N-M NPC lines within a turn, 0 = off
 	static int		iCutEveryMaxLines;
 	static float	fMinShotTime;		// seconds a shot is held before a line cut
-	static float	fTimedCutMin;		// cut during a long NPC line after R-S seconds, 0 = off
+	static float	fTimedCutMin;		// cut after R-S seconds while the player chooses, 0 = off
 	static float	fTimedCutMax;
 
 	static void Load();
