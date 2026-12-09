@@ -70,7 +70,11 @@ void MainGetAddresses()
 	//const std::array<BYTE, 11> playerDeathpattern = { 0x44, 0x0F, 0xB6, 0xF8, 0xF6, 0x86, 0xDA, 0x0B, 0x00, 0x00, 0x0E };
 	//g_onPlayerDeathAddr = (uintptr_t)scan_memory(playerDeathpattern, 0x22, true);
 
-	const std::array<BYTE, 11> playerDeathpattern = { 0x44, 0x0F, 0xB6, 0xF8, 0xF6, 0x86, 0xE2, 0x0B, 0x00, 0x00, 0x0E };
+	//const std::array<BYTE, 11> playerDeathpattern = { 0x44, 0x0F, 0xB6, 0xF8, 0xF6, 0x86, 0xE2, 0x0B, 0x00, 0x00, 0x0E }; // AE 1.6.x
+	//g_onPlayerDeathAddr = (uintptr_t)scan_memory(playerDeathpattern, 0x22, true);
+
+	// 1.7.99+: PlayerCharacter gained a base class, player flags moved +8 (0xBE2 -> 0xBEA)
+	const std::array<BYTE, 11> playerDeathpattern = { 0x44, 0x0F, 0xB6, 0xF8, 0xF6, 0x86, 0xEA, 0x0B, 0x00, 0x00, 0x0E };
 	g_onPlayerDeathAddr = (uintptr_t)scan_memory(playerDeathpattern, 0x22, true);
 
 	const std::array<BYTE, 4> freeLookpattern = { 0x80, 0x79, 0x4B, 0x00 };
@@ -1489,7 +1493,8 @@ extern "C"
 		"",
 
 		0,
-		2,	// version independent
+		// signature scanning + 1.6.629+ struct layout; SKSE 2.3.x refuses signatures-only plugins on 1.6.629+
+		SKSEPluginVersionData::kVersionIndependent_Signatures | SKSEPluginVersionData::kVersionIndependent_StructsPost629,
 		{ 0 },
 
 		0,	// works with any version of the script extender. you probably do not need to put anything here
