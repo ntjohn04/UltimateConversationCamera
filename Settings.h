@@ -35,7 +35,4 @@ struct Settings
 	static int		iDefaultFirstFOV;	// 0 = use the game's default FOV
 
 	static void Load();
-
-	// bSmoothTransition, forced off when True Directional Movement is loaded (as Improved ACC does)
-	static bool SmoothTransition();
 };

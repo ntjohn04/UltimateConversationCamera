@@ -114,20 +114,33 @@ namespace Tralala
 				GFxValue curState;
 				view->GetVariable(&curState, "_root.DialogueMenu_mc.eMenuState");
 
+				// UCC: time the topic list has been held back only because the camera hasn't
+				// switched to the target yet; past the limit, show it anyway (never lose topics)
+				static float hiddenForCameraTime = 0.0f;
+				constexpr float kTopicFallbackTime = 2.0f;
+
 				if ((curState.GetType() == 3 && curState.data.number == 0) || (mtm->unk70 && !mtm->unkB9))
 				{
+					hiddenForCameraTime = 0.0f;
 					view->SetVariable("_root.DialogueMenu_mc.eMenuState", &topicClickedState, 0);
 					displayInfo.SetVisible(false);
 				}
 				else if (Settings::bSwitchTarget && (Settings::bForceThirdPerson || camera->IsCameraThirdPerson()))
 				{
+					bool topicsWaiting = curState.GetType() == 3 && curState.data.number == 1;
+
 					if (camera->cameraRefHandle == PlayerRefHandle)
 					{
-						displayInfo.SetVisible(false);
+						if (topicsWaiting)
+							hiddenForCameraTime += *(float*)g_deltaTimeAddr;
+
+						displayInfo.SetVisible(topicsWaiting && hiddenForCameraTime >= kTopicFallbackTime);
 					}
-					else if (curState.GetType() == 3 && curState.data.number == 1)
+					else
 					{
-						displayInfo.SetVisible(true);
+						hiddenForCameraTime = 0.0f;
+						if (topicsWaiting)
+							displayInfo.SetVisible(true);
 					}
 				}
 				else

@@ -82,6 +82,10 @@ void Settings::Load()
 	Settings::f3rdZoom = GetPrivateProfileInt(L"Settings", L"u3rdZoom", 75, thisPath.c_str());
 	Settings::fDragonZoom = GetPrivateProfileInt(L"Settings", L"uDragonZoom", 125, thisPath.c_str());
 	Settings::bHideDialogueMenu = GetPrivateProfileInt(L"Settings", L"bHideDialogueMenu", 1, thisPath.c_str());
+	// UCC: switch target only works with lock-on (documented in the INI, now enforced)
+	if (Settings::bSwitchTarget)
+		Settings::bLockOn = true;
+
 	Settings::bDisableInFirstPerson = GetPrivateProfileInt(L"Settings", L"bDisableInFirstPerson", 0, thisPath.c_str());
 	Settings::bDisableInThirdPerson = GetPrivateProfileInt(L"Settings", L"bDisableInThirdPerson", 0, thisPath.c_str());
 	Settings::iDefaultWorldFOV = GetPrivateProfileInt(L"Settings", L"iDefaultWorldFOV", 0, thisPath.c_str());
@@ -111,14 +115,4 @@ void Settings::Load()
 	Settings::fCreatureCamOffsetX = (float)_wtoi(creatureCamX);
 	Settings::fCreatureCamOffsetY = (float)_wtoi(creatureCamY);
 	Settings::fCreatureCamOffsetZ = (float)_wtoi(creatureCamZ);
-}
-
-bool Settings::SmoothTransition()
-{
-	if (!bSmoothTransition)
-		return false;
-
-	// checked lazily (first conversation), so SKSE plugin load order does not matter
-	static const bool tdmLoaded = GetModuleHandle(L"TrueDirectionalMovement.dll") != nullptr;
-	return !tdmLoaded;
 }

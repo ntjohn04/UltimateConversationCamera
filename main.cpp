@@ -132,6 +132,10 @@ namespace Tralala
 	bool g_zoom = false;
 	bool g_lock = false;
 
+	// UCC: max time (s) to wait for the player to face the target before the first switch
+	constexpr float kSettleTimeout = 1.0f;
+	float g_settleTimer = 0.0f;
+
 	Actor* g_refTarget = nullptr;
 
 	static void SetZoom(float targetFOV)
@@ -231,6 +235,7 @@ namespace Tralala
 			g_endSwitch = false;
 			g_processSwitch = false;
 			g_lock = true;
+			g_settleTimer = 0.0f;
 
 			if (camera->IsCameraThirdPerson())
 			{
@@ -239,7 +244,7 @@ namespace Tralala
 
 				if (Settings::bForceFirstPerson)
 				{
-					if (Settings::SmoothTransition())
+					if (Settings::bSmoothTransition)
 						tps->SetFirstPersonSmooth(minZoom);
 					else
 						camera->ForceFirstPerson();
@@ -355,7 +360,7 @@ namespace Tralala
 					tps->diffRotX = tps->diffRotZ = 0.0f;
 
 					if (Settings::bForceFirstPerson &&
-						(Settings::SmoothTransition() || camera->IsCameraFirstPerson()))
+						(Settings::bSmoothTransition || camera->IsCameraFirstPerson()))
 						camera->ForceThirdPerson();
 
 				}
@@ -703,7 +708,9 @@ namespace Tralala
 					{
 						if (Settings::bSwitchTarget)
 						{
-							if (tps->curPosY == tps->dstPosY)
+							// UCC: tolerance instead of exact float equality, so a zoom that never lands
+							// exactly on its destination can't block the switch
+							if (fabsf(tps->curPosY - tps->dstPosY) < 1.0f)
 							{
 								if (g_thirdDistance <= 0.0f)
 								{
@@ -789,7 +796,11 @@ namespace Tralala
 							{
 								g_diffRotX = tps->diffRotX;
 								float targetDist = RotateCamera(camera, player, g_refTarget, controller, true);
-								if (targetDist <= 0.001f)
+
+								// UCC: if the player can't finish turning toward the target (pitch limits,
+								// furniture, ...), don't wait forever for the first switch
+								g_settleTimer += *(float*)g_deltaTimeAddr;
+								if (targetDist <= 0.001f || g_settleTimer >= kSettleTimeout)
 									startSwitch = true;
 							}
 							else
