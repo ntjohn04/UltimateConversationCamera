@@ -1020,7 +1020,9 @@ namespace Tralala
 				Havok::hkpRootCdPoint resultInfo;
 				Actor* resultActor = nullptr;
 
-				if (camera->GetClosestPoint(player->GetbhkWorldM(), &targetHeadPos, &resultPos, &resultInfo,
+				// same guard as the NPC branch below: the physics world can be null during transitions
+				auto playerWorld = player->GetbhkWorldM();
+				if (playerWorld && camera->GetClosestPoint(playerWorld, &targetHeadPos, &resultPos, &resultInfo,
 					&resultActor, 1.0f))
 				{
 #if 0

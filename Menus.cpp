@@ -319,7 +319,7 @@ namespace Menus
 			if (!g_branchTrampoline.Write5Branch(g_trainingMenuCtorAddr, uintptr_t(code.getCode())))
 				return false;
 
-			SafeWrite16(g_barterMenuDtorAddr + 0x5, NOP16);
+			SafeWrite16(g_trainingMenuCtorAddr + 0x5, NOP16);	// was g_barterMenuDtorAddr (copy-paste)
 		}
 
 		{
