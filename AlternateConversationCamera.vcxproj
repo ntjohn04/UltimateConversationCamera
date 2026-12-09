@@ -178,6 +178,7 @@
     <ClInclude Include="PatternScanner.h" />
     <ClInclude Include="ScaleformUtils.h" />
     <ClInclude Include="Settings.h" />
+    <ClInclude Include="Shots.h" />
     <ClInclude Include="Shader.h" />
     <ClInclude Include="Utils.h" />
   </ItemGroup>

@@ -14,6 +14,7 @@
 #include "Menus.h"
 #include "ScaleformUtils.h"
 #include "Havok.h"
+#include "Shots.h"
 
 #include <shlobj.h>
 
@@ -975,6 +976,174 @@ namespace Tralala
 	}
 
 
+	// ---- UCC shots -------------------------------------------------------------------------
+	// ACC's state machine decides who owns the camera (the listener) and who is filmed (the
+	// speaker); unchanged. UCC only decides, at each cut, which shot type films the subject.
+	// Classic = ACC's shot, untouched. Placed shots are locked world positions written into
+	// tps->camPos in this hook, the same slot ACC already writes for its "fake first person".
+
+	struct ShotState
+	{
+		UInt32		ownerHandle = 0;	// camera owner the current shot belongs to, 0 = none yet
+		Shots::Kind	kind = Shots::kClassic;
+		NiPoint3	camPos;				// placed shots: held camera position
+		NiPoint3	subjectAnchor;		// placed shots: subject position at the cut
+	};
+
+	static ShotState g_shot;
+	static bool g_snapNextZoom = false;	// next classic zoom change is a cut: apply it instantly
+
+	// instant FOV change (cuts), instead of SetZoom's few-frame lerp
+	static void SnapZoom(float targetFOV)
+	{
+		PlayerCamera* camera = PlayerCamera::GetSingleton();
+
+		g_worldfovTo = targetFOV;
+		g_firstfovTo = targetFOV;
+		g_fovStep = 0;
+		camera->worldFOV = targetFOV;
+		camera->firstPersonFOV = targetFOV;
+	}
+
+	// Computes a placed shot of `subject` from `owner`'s side of the eyeline. Returns false when
+	// the shot can't be used here (creature/dragon, unusual distance, view blocked); the caller
+	// then falls back to Classic.
+	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* owner, Actor* subject,
+		NiPoint3* outPos, float* outFOV)
+	{
+		const Shots::Spec& spec = Shots::GetSpec(kind);
+
+		if (subject->IsFlyingActor() || owner->IsFlyingActor())
+			return false;
+
+		NiPoint3 subjectHead, ownerHead;
+		bool unused = true;
+		if (!subject->GetTargetHeadNodePosition(&subjectHead, &unused))
+			return false;	// no head node: creature, keep ACC's creature handling
+		unused = true;
+		if (!owner->GetTargetHeadNodePosition(&ownerHead, &unused))
+			return false;
+
+		float dx = ownerHead.x - subjectHead.x;
+		float dy = ownerHead.y - subjectHead.y;
+		float eyeline = sqrtf(dx * dx + dy * dy);
+		if (eyeline < 40.0f || eyeline > 400.0f)
+			return false;
+
+		// u: subject -> owner; r: the owner's right (owner faces the subject)
+		float ux = dx / eyeline, uy = dy / eyeline;
+		float rx = -uy, ry = ux;
+
+		// same side of the eyeline as ACC's over-the-shoulder offset
+		float side = Settings::fAddOverShoulderPosX < 0.0f ? -1.0f : 1.0f;
+
+		float dist = spec.distFrac * eyeline;
+		if (dist < spec.minDist) dist = spec.minDist;
+		if (dist > spec.maxDist) dist = spec.maxDist;
+		if (dist > 0.6f * eyeline) dist = 0.6f * eyeline;	// stay clear of the owner
+		if (dist < 40.0f)
+			return false;
+
+		float yaw = spec.yawDeg * PI / 180.0f;
+		float dirX = ux * cosf(yaw) + rx * side * sinf(yaw);
+		float dirY = uy * cosf(yaw) + ry * side * sinf(yaw);
+
+		NiPoint3 pos;
+		pos.x = subjectHead.x + dirX * dist;
+		pos.y = subjectHead.y + dirY * dist;
+		pos.z = subjectHead.z + spec.rise;
+
+		// the subject must be visible from there: same cast ACC uses for its own shot
+		void* world = subject->GetbhkWorldM();
+		if (!world)
+			return false;
+
+		NiPoint3 from = subjectHead;
+		from.x = subject->pos.x;
+		from.y = subject->pos.y;
+		NiPoint3 to = pos;
+		Havok::hkpRootCdPoint resultInfo;
+		Actor* resultActor = nullptr;
+		if (camera->GetClosestPoint(world, &from, &to, &resultInfo, &resultActor, 1.0f))
+			return false;
+
+		float fov = roundf((atanf(Settings::f3rdZoom * spec.frameScale / dist) * 2.0f) * 180.0f / PI);
+		if (fov < 20.0f) fov = 20.0f;
+		if (fov > 80.0f) fov = 80.0f;
+
+		*outPos = pos;
+		*outFOV = fov;
+		return true;
+	}
+
+	static void CutToClassic(bool* snapRotation, float* curDistance)
+	{
+		g_shot.kind = Shots::kClassic;
+		*snapRotation = true;
+		*curDistance = 0.0f;		// classic zoom recomputes ...
+		g_snapNextZoom = true;		// ... and lands instantly
+	}
+
+	// Called every frame of the switch process. Picks a shot at each cut (owner change) and
+	// holds it. Returns true when a placed shot owns this frame (tps->camPos written).
+	static bool UpdateShot(ThirdPersonState* tps, PlayerCamera* camera, Actor* owner, Actor* subject,
+		bool* snapRotation, float* curDistance)
+	{
+		if (g_shot.ownerHandle != camera->cameraRefHandle)
+		{
+			g_shot.ownerHandle = camera->cameraRefHandle;
+
+			Shots::Kind kind = Shots::Pick(g_shot.kind);
+			NiPoint3 pos;
+			float fov = 0.0f;
+
+			if (kind != Shots::kClassic && PlaceShot(kind, camera, owner, subject, &pos, &fov))
+			{
+				g_shot.kind = kind;
+				g_shot.camPos = pos;
+				g_shot.subjectAnchor = subject->pos;
+				*snapRotation = true;
+				SnapZoom(fov);
+			}
+			else
+			{
+				CutToClassic(snapRotation, curDistance);
+			}
+		}
+
+		if (g_shot.kind == Shots::kClassic)
+			return false;
+
+		// subject walked off: one cut back to ACC's shot for the rest of this turn
+		NiPoint3 moved = subject->pos - g_shot.subjectAnchor;
+		if (moved.x * moved.x + moved.y * moved.y > 50.0f * 50.0f)
+		{
+			CutToClassic(snapRotation, curDistance);
+			return false;
+		}
+
+		tps->camPos = g_shot.camPos;
+		return true;
+	}
+
+	static void ResetShot()
+	{
+		g_shot = ShotState();
+		g_snapNextZoom = false;
+	}
+
+	// classic zoom: instant right after a cut, ACC's lerp otherwise
+	static void ClassicZoom(float targetFOV)
+	{
+		if (g_snapNextZoom)
+		{
+			g_snapNextZoom = false;
+			SnapZoom(targetFOV);
+		}
+		else
+			SetZoom(targetFOV);
+	}
+
 	// TO DO - FIX THE FECKIN' CAMERA COLLISION
 	void TPCamProcessCollision_Hook(ThirdPersonState* tps)
 	{
@@ -1016,6 +1185,9 @@ namespace Tralala
 
 				pcRotate = true;
 
+				// UCC: camera on the NPC, filming the player
+				bool placedShot = UpdateShot(tps, camera, g_refTarget, player, &npcRotate, &curDistance);
+
 				NiPoint3 targetHeadPos;
 				bool targetHeadPosRet = false;
 				if (!player->GetTargetHeadNodePosition(&targetHeadPos, &targetHeadPosRet))
@@ -1040,7 +1212,7 @@ namespace Tralala
 
 				// same guard as the NPC branch below: the physics world can be null during transitions
 				auto playerWorld = player->GetbhkWorldM();
-				if (playerWorld && camera->GetClosestPoint(playerWorld, &targetHeadPos, &resultPos, &resultInfo,
+				if (!placedShot && playerWorld && camera->GetClosestPoint(playerWorld, &targetHeadPos, &resultPos, &resultInfo,
 					&resultActor, 1.0f))
 				{
 #if 0
@@ -1056,7 +1228,7 @@ namespace Tralala
 					isPCCollided = true;
 				}
 
-				if (isPCCollided)
+				if (isPCCollided && !placedShot)
 				{
 					NiPoint3 offset(Settings::fHumanCamOffsetX,
 						Settings::fHumanCamOffsetY,
@@ -1133,13 +1305,13 @@ namespace Tralala
 				}
 
 				float distance = camera->GetDistanceWithTargetBone(player, false);
-				if (abs(curDistance - distance) >= 10.0f)
+				if (!placedShot && abs(curDistance - distance) >= 10.0f)
 				{
 					float newFOV = roundf((atanf(Settings::f3rdZoom / distance) * 2.0f) * 180.0f / PI);
 					if (newFOV < 30.0f)
 						newFOV = 30.0f;
 
-					SetZoom(newFOV);
+					ClassicZoom(newFOV);
 					curDistance = distance;
 				}
 
@@ -1238,6 +1410,7 @@ namespace Tralala
 					pcRotate = true;
 					npcRotate = true;
 					curDistance = 0.0f;
+					ResetShot();	// UCC: before the first switch, ACC's intro shot runs as is
 
 					if (camera->objectFadeHandle == PlayerRefHandle)
 					{
@@ -1271,7 +1444,10 @@ namespace Tralala
 
 				npcRotate = true;
 
-				if (isNPCCollided)
+				// UCC: camera on the player, filming the NPC
+				bool placedShot = UpdateShot(tps, camera, player, g_refTarget, &pcRotate, &curDistance);
+
+				if (isNPCCollided && !placedShot)
 				{
 					NiPoint3 offset(Settings::fHumanCamOffsetX,
 						Settings::fHumanCamOffsetY,
@@ -1342,7 +1518,7 @@ namespace Tralala
 				}
 
 				float distance = camera->GetDistanceWithTargetBone(g_refTarget, false);
-				if (abs(curDistance - distance) >= 10.0f)
+				if (!placedShot && abs(curDistance - distance) >= 10.0f)
 				{
 					float prefDist = Settings::f3rdZoom;
 
@@ -1353,7 +1529,7 @@ namespace Tralala
 					if (newFOV < 30.0f)
 						newFOV = 30.0f;
 
-					SetZoom(newFOV);
+					ClassicZoom(newFOV);
 					curDistance = distance;
 				}
 
@@ -1413,6 +1589,7 @@ namespace Tralala
 		curDistance = 0.0f;
 		pcHeight = 0.0f;
 		npcHeight = 0.0f;
+		ResetShot();
 
 		return tps->ProcessCameraCollision();
 	}

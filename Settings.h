@@ -34,5 +34,11 @@ struct Settings
 	static int		iDefaultWorldFOV;	// 0 = use the game's default FOV
 	static int		iDefaultFirstFOV;	// 0 = use the game's default FOV
 
+	// UCC shots ([Shots] section): pick weight per shot type, 0 = never used
+	static int		iShotClassic;
+	static int		iShotMedium;
+	static int		iShotCloseUp;
+	static int		iShotLowAngle;
+
 	static void Load();
 };
