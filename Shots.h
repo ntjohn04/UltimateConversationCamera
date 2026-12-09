@@ -80,6 +80,17 @@ namespace Tralala
 			return specs[kind];
 		}
 
+		inline const char* Name(Kind kind)
+		{
+			static const char* names[kCount] = {
+				"OverShoulderRight", "OverShoulderLeft", "ProfileRight", "ProfileLeft",
+				"CloseUpRight", "CloseUpLeft", "LowAngleRight", "LowAngleLeft",
+				"WideOverShoulderRight", "WideOverShoulderLeft", "LongRight", "LongLeft",
+				"TwoShotRight", "TwoShotLeft",
+			};
+			return kind >= 0 && kind < kCount ? names[kind] : "(none)";
+		}
+
 		inline bool IsPair(Kind kind)
 		{
 			return kind != kNone && GetSpec(kind).anchor == Anchor::kPair;

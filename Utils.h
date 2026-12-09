@@ -20,6 +20,7 @@ namespace Tralala
 	extern uintptr_t g_barterHandle;
 	extern bool g_isTrainingMenu;
 	extern bool g_zoom;
+	extern bool g_topicsShown;	// UCC: the dialogue menu lists topics (the player is choosing)
 
 	void UtilsGetAddresses();
 

@@ -16,6 +16,7 @@ struct Settings
 	static bool		bEnableHUDMessagePositioning;
 	static bool		bDisableInFirstPerson;
 	static bool		bDisableInThirdPerson;
+	static bool		bDebug;				// cut/turn info to the console and the log; INI re-read each conversation
 
 	// [Shots]: pick weight per shot type, 0 = never used
 	static int		iShotOverShoulderRight;

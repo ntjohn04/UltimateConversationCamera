@@ -15,6 +15,7 @@ uintptr_t g_dialNextFrameAddr = 0;
 namespace Tralala
 {
 	bool g_isTrainingMenu = false;
+	bool g_topicsShown = false;
 
 	void HUDMenuNextFrame_Hook(HUDMenu* hudMenu)
 	{
@@ -93,6 +94,17 @@ namespace Tralala
 		NextFrame_t NextFrame = (NextFrame_t)g_dialNextFrameAddr;
 
 		GFxMovieView* view = (Tralala::GFxMovieView*)menu->view;
+
+		// UCC: read-only, for the director's timed cuts: state 1 = topics listed, the player is
+		// choosing (after a click it stays 2 until the reply; also while a DBVO line plays)
+		g_topicsShown = false;
+		if (view && g_zoom)
+		{
+			GFxValue menuState;
+			if (view->GetVariable(&menuState, "_root.DialogueMenu_mc.eMenuState"))
+				g_topicsShown = menuState.GetType() == 3 && menuState.data.number == 1;
+		}
+
 		if (!view || !g_zoom || !Settings::bHideDialogueMenu)
 			return NextFrame(menu, unk1, unk2);
 

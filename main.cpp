@@ -15,6 +15,8 @@
 #include "ScaleformUtils.h"
 #include "Havok.h"
 #include "Shots.h"
+#include "skse64/GameAPI.h"
+#include "skse64_common/skse_version.h"
 
 #include <shlobj.h>
 
@@ -143,6 +145,26 @@ namespace Tralala
 	bool g_shotPlaced = false;	// the director placed this frame's camera (else: game camera + lock-on)
 	bool g_viewLeft = false;	// first person was seen since the last directed frame
 
+	// UCC debug output (bDebug): the SKSE log always, the console when SKSE's console addresses
+	// match the running game (they are SKSE's own, for its release runtime)
+	bool g_consoleOK = false;
+
+	static void DebugLog(const char* fmt, ...)
+	{
+		if (!Settings::bDebug)
+			return;
+
+		char buf[512];
+		va_list args;
+		va_start(args, fmt);
+		vsnprintf(buf, sizeof(buf), fmt, args);
+		va_end(args);
+
+		_MESSAGE("%s", buf);
+		if (g_consoleOK)
+			Console_Print("UCC: %s", buf);
+	}
+
 	Actor* g_refTarget = nullptr;
 
 	static void SetZoom(float targetFOV)
@@ -227,13 +249,22 @@ namespace Tralala
 
 		if (evn->opening)
 		{
+			// debug: re-read the INI, so edits apply from the next conversation without a restart
+			if (Settings::bDebug)
+				Settings::Load();
+
 			Actor* actor = nullptr;
 
 			if (!IsValidFaceToFace(camera, &actor))
 			{
 				g_refTarget = nullptr;
+				DebugLog("conversation: not handled (view disabled, mount, beast form or not an actor)");
 				return;
 			}
+
+			g_topicsShown = false;
+			DebugLog("conversation with %08X started in %s person", actor->formID,
+				camera->IsCameraFirstPerson() ? "first" : "third");
 
 			if (Settings::bHeadTracking)
 				player->processManager->SetDialogueHeadTrackingTarget(actor);
@@ -284,6 +315,7 @@ namespace Tralala
 			g_refTarget = nullptr;
 			g_directing = false;
 			g_shotPlaced = false;
+			DebugLog("conversation ended");
 
 			if (Settings::bHeadTracking)
 				player->processManager->ClearHeadTracking();
@@ -817,7 +849,9 @@ namespace Tralala
 	// Nothing else in the game is touched. When no shot fits (creatures, dragons, cramped spots)
 	// the game's own camera and ACC's lock-on run instead.
 
-	constexpr float kTurnDebounce = 0.17f;	// NPC quiet this long = the player's turn (ACC: 10 frames)
+	constexpr float kTurnDebounce = 0.35f;	// NPC quiet this long = the player's turn (ACC: 10 frames;
+											// longer, so a pause between two lines isn't a turn)
+	constexpr float kMinCutGap = 1.5f;		// a shot is always on screen at least this long
 	constexpr float kProbeMargin = 10.0f;	// the view check reaches this far past the camera
 	constexpr float kActorDrift = 50.0f;	// either person moved this far since the cut: cut again
 	constexpr float kListenerClear = 50.0f;	// shots from beyond the listener keep this far from them
@@ -833,6 +867,7 @@ namespace Tralala
 		bool		subjectIsNpc = false;	// who is filmed (pair shots: both)
 		bool		pair = false;
 		bool		heldTurn = false;		// pair shot already held across one speaker change
+		bool		pairDone = false;		// ... and the speaker changed again
 		NiPoint3	camPos;
 		NiPoint3	npcAnchor;
 		NiPoint3	playerAnchor;
@@ -1076,10 +1111,11 @@ namespace Tralala
 		d.npcAnchor = npc->pos;
 		d.playerAnchor = player->pos;
 		d.heldTurn = false;
+		d.pairDone = false;
 		ResetCutCounters(d);
 	}
 
-	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
+	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc, const char* reason)
 	{
 		Director& d = g_director;
 
@@ -1101,17 +1137,27 @@ namespace Tralala
 		Shots::Kind kind;
 		NiPoint3 pos;
 		float fov = 0.0f;
+		std::string skipped;	// debug: types that didn't fit here
 		while ((kind = Shots::Pick(allowed)) != Shots::kNone)
 		{
 			if (PlaceShot(kind, camera, player, npc, subjectIsNpc, &pos, &fov))
 				break;
 			allowed[kind] = false;
+			if (Settings::bDebug)
+				skipped += std::string(skipped.empty() ? "" : ", ") + Shots::Name(kind);
 		}
+
+		if (Settings::bDebug && bow)
+			skipped += std::string(skipped.empty() ? "" : ", ") + "right shoulder shots (bow)";
+
+		const char* who = subjectIsNpc ? "NPC" : "player";
 
 		if (kind == Shots::kNone && d.placed && (repeat || d.kind == Shots::kNone) &&
 			(d.pair || d.subjectIsNpc == subjectIsNpc))
 		{
 			ResetCutCounters(d);	// nothing else fits: keep the current shot
+			DebugLog("cut (%s): nothing else fits, keeping %s | skipped: %s", reason,
+				d.kind == Shots::kNone ? "the opening view" : Shots::Name(d.kind), skipped.empty() ? "-" : skipped.c_str());
 			return;
 		}
 
@@ -1124,6 +1170,8 @@ namespace Tralala
 		if (!d.placed)
 		{
 			g_thirdDistance = 0.0f;	// game camera: ACC's zoom recomputes
+			DebugLog("cut (%s): no shot fits, game camera + lock-on | skipped: %s", reason,
+				skipped.empty() ? "-" : skipped.c_str());
 			return;
 		}
 
@@ -1131,6 +1179,9 @@ namespace Tralala
 		d.aimRise = Shots::GetSpec(kind).aimRise;
 		d.snapAim = true;
 		SnapZoom(fov);
+
+		DebugLog("cut (%s): %s of %s, fov %.0f, next line cut after %d lines | skipped: %s", reason,
+			Shots::Name(kind), d.pair ? "both" : who, fov, d.cutEveryLines, skipped.empty() ? "-" : skipped.c_str());
 	}
 
 	// Aims the camera at target through its free-look offset (ACC's math): snaps after a cut,
@@ -1179,7 +1230,7 @@ namespace Tralala
 
 		bool npcTalking = npc->IsTalking();
 		bool npcTurn = (npcTalking || mtm->unk70) && !mtm->unkB9;	// ACC's "the NPC is speaking"
-		bool cut = false;
+		const char* reason = nullptr;	// set = cut now
 		bool turnChanged = false;
 		bool lineStarted = false;
 
@@ -1198,9 +1249,10 @@ namespace Tralala
 				d.subjectIsNpc = true;
 				d.camPos = g_openingCamPos;
 				Hold(d, player, npc);
+				DebugLog("opening done: holding the opening view (%s's turn)", npcTurn ? "NPC" : "player");
 			}
 			else
-				cut = true;
+				reason = "start";
 
 			g_openingCamValid = false;
 		}
@@ -1232,38 +1284,55 @@ namespace Tralala
 			if (g_viewLeft)
 			{
 				g_viewLeft = false;
-				cut = true;				// back from first person
+				reason = "back from first person";
 			}
 		}
 
 		if (turnChanged)
 		{
+			DebugLog("turn: %s", d.npcSpeaking ? "NPC" : "player");
+
 			// a pair shot belongs to nobody: it may stay through one speaker change
-			if (d.placed && d.pair && !d.heldTurn)
+			if (d.placed && d.pair)
+			{
+				if (d.heldTurn)
+					d.pairDone = true;
 				d.heldTurn = true;
-			else
-				cut = true;
+			}
 		}
 
 		d.shotTime += dt;
 
-		if (!cut && lineStarted && d.cutEveryLines > 0)
+		// every shot stays on screen at least kMinCutGap (except the cut back from first person).
+		// The speaker cut is a state, not an event: it happens once the shot shows the wrong
+		// person and has been up long enough, and quietly drops if the speaker switches back
+		// in the meantime (a short pause between two lines).
+		bool canCut = d.shotTime >= kMinCutGap;
+
+		if (!reason && canCut && (d.pair ? d.pairDone : d.subjectIsNpc != d.npcSpeaking))
+			reason = "speaker";
+
+		if (lineStarted && d.cutEveryLines > 0)
 		{
 			d.linesSinceCut++;
-			if (d.linesSinceCut >= d.cutEveryLines && d.shotTime >= Settings::fMinShotTime)
-				cut = true;
+			DebugLog("NPC line (%d of %d before a cut)", d.linesSinceCut, d.cutEveryLines);
+
+			if (!reason && d.linesSinceCut >= d.cutEveryLines && d.shotTime >= Settings::fMinShotTime &&
+				d.shotTime >= kMinCutGap)
+				reason = "lines";
 		}
 
-		// long line: never while the player is choosing
-		if (!cut && d.timedCutAt > 0.0f && d.npcSpeaking && npcTalking && d.shotTime >= d.timedCutAt)
-			cut = true;
+		// timed: only while the player reads the topic list and nobody speaks, so the sound never
+		// jumps mid-line (also not while a DBVO line plays: the list is hidden then)
+		if (!reason && canCut && d.timedCutAt > 0.0f && d.shotTime >= d.timedCutAt &&
+			!d.npcSpeaking && g_topicsShown && !player->IsTalking())
+			reason = "timed";
 
-		if (!cut && d.placed && (Drifted(npc->pos, d.npcAnchor) || Drifted(player->pos, d.playerAnchor)))
-			cut = true;
+		if (!reason && canCut && d.placed && (Drifted(npc->pos, d.npcAnchor) || Drifted(player->pos, d.playerAnchor)))
+			reason = "moved";
 
-		if (cut)
-			Cut(camera, player, npc);
-
+		if (reason)
+			Cut(camera, player, npc, reason);
 		if (!d.placed)
 			return false;
 
@@ -1509,6 +1578,9 @@ extern "C"
 		Havok::GetAddresses();
 
 		Settings::Load();
+
+		Tralala::g_consoleOK = skse->runtimeVersion == RUNTIME_VERSION_1_7_104;
+		_MESSAGE("debug output: %s, console: %s", Settings::bDebug ? "on" : "off", Tralala::g_consoleOK ? "yes" : "no (other runtime, log only)");
 
 
 		{

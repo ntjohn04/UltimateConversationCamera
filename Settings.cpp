@@ -18,6 +18,7 @@ bool	Settings::bHideDialogueMenu = true;
 bool	Settings::bEnableHUDMessagePositioning = false;
 bool	Settings::bDisableInFirstPerson = false;
 bool	Settings::bDisableInThirdPerson = false;
+bool	Settings::bDebug = true;
 
 int		Settings::iShotOverShoulderRight = 3;
 int		Settings::iShotOverShoulderLeft = 3;
@@ -88,6 +89,7 @@ void Settings::Load()
 	Settings::bHideDialogueMenu = ReadInt(s, L"bHideDialogueMenu", 1) != 0;
 	Settings::bDisableInFirstPerson = ReadInt(s, L"bDisableInFirstPerson", 0) != 0;
 	Settings::bDisableInThirdPerson = ReadInt(s, L"bDisableInThirdPerson", 0) != 0;
+	Settings::bDebug = ReadInt(L"Debug", L"bDebug", 1) != 0;
 
 	const wchar_t* sh = L"Shots";
 	Settings::iShotOverShoulderRight = ReadInt(sh, L"iShotOverShoulderRight", 3);
