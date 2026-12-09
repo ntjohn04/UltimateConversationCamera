@@ -6,6 +6,9 @@
   "common" folder next to this script, as in upstream's README. They are git-ignored.
   Forces the installed MSVC toolset and Windows 10 SDK on every project, so the SKSE project files
   can be used unmodified.
+  Post-build events are disabled: SKSE's sheets\Postbuild.props copies its output to
+  $(Skyrim64Path), which (unset) meant the root of the current drive. Nothing may be written
+  outside this repo; installable builds come from package.ps1.
 #>
 param(
     [string] $Configuration = 'Release',
@@ -23,6 +26,6 @@ $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBui
 if (-not $msbuild) { throw 'MSBuild not found.' }
 
 & $msbuild AlternateConversationCamera.sln /m /nologo /v:m `
-    "/p:Configuration=$Configuration" /p:Platform=x64 "/p:PlatformToolset=$Toolset" /p:WindowsTargetPlatformVersion=10.0
+    "/p:Configuration=$Configuration" /p:Platform=x64 "/p:PlatformToolset=$Toolset" /p:WindowsTargetPlatformVersion=10.0 /p:PostBuildEventUseInBuild=false
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
 Get-Item "x64\$Configuration\AlternateConversationCamera.dll" | Select-Object FullName, Length, LastWriteTime
