@@ -1184,8 +1184,8 @@ namespace Tralala
 			Shots::Name(kind), d.pair ? "both" : who, fov, d.cutEveryLines, skipped.empty() ? "-" : skipped.c_str());
 	}
 
-	// Aims the camera at target through its free-look offset (ACC's math): snaps after a cut,
-	// then follows small movements smoothly.
+	// Aims the camera at target through its free-look offset (ACC's math): snaps on the cut
+	// frame, then follows small movements smoothly.
 	static void Aim(ThirdPersonState* tps, PlayerCamera* camera, PlayerCharacter* player, const NiPoint3& target, bool* snap)
 	{
 		NiPoint3 delta = target - tps->camPos;
@@ -1198,11 +1198,11 @@ namespace Tralala
 		float diffZ = WrapPi(rotZ - camera->camRotZ);
 		float diffX = WrapPi(rotX - camRotX);
 
+		// the cut frame turns all the way; after that only the smooth follow. (ACC kept snapping
+		// until the error was below 0.001 rad, which chases a moving head frame by frame - a few
+		// frames of jitter right after a cut, worst on close-ups at the start of a line.)
 		if (*snap)
-		{
-			if (fabsf(diffX) < 0.001f && fabsf(diffZ) < 0.001f)
-				*snap = false;
-		}
+			*snap = false;
 		else
 		{
 			float follow = *(float*)g_deltaTimeAddr * 2.0f;	// ~0.5 s to catch up
