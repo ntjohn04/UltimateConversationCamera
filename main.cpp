@@ -1693,7 +1693,7 @@ extern "C"
 		MAKE_EXE_VERSION(1, 0, 0),
 		"Ultimate Conversation Camera",
 
-		"NasGorTelorCeplok",
+		"JimmyTheHeadcrab (based on ACC by NasGorTelorCeplok)",
 		"",
 
 		0,
