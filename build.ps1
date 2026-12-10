@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build AlternateConversationCamera.dll (Release|x64).
+  Build UltimateConversationCamera.dll (Release|x64).
 .DESCRIPTION
   Expects the SKSE64 source folders (skse64, skse64_common, xbyak, sheets) and ianpatt/common's
   "common" folder next to this script, as in upstream's README. They are git-ignored.
@@ -25,7 +25,7 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
 if (-not $msbuild) { throw 'MSBuild not found.' }
 
-& $msbuild AlternateConversationCamera.sln /m /nologo /v:m `
+& $msbuild UltimateConversationCamera.sln /m /nologo /v:m `
     "/p:Configuration=$Configuration" /p:Platform=x64 "/p:PlatformToolset=$Toolset" /p:WindowsTargetPlatformVersion=10.0 /p:PostBuildEventUseInBuild=false
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
-Get-Item "x64\$Configuration\AlternateConversationCamera.dll" | Select-Object FullName, Length, LastWriteTime
+Get-Item "x64\$Configuration\UltimateConversationCamera.dll" | Select-Object FullName, Length, LastWriteTime

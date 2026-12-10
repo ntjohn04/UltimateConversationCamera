@@ -10,7 +10,7 @@ param(
     [string] $SevenZip = (Join-Path $PSScriptRoot '..\tools\7zr.exe')
 )
 $ErrorActionPreference = 'Stop'
-$dll = Join-Path $PSScriptRoot 'x64\Release\AlternateConversationCamera.dll'
+$dll = Join-Path $PSScriptRoot 'x64\Release\UltimateConversationCamera.dll'
 if (-not (Test-Path $dll)) { throw 'Build first (build.ps1).' }
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) "ucc-package-$Name"

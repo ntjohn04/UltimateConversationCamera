@@ -19,7 +19,7 @@ bool	Settings::bHideDialogueMenu = true;
 bool	Settings::bEnableHUDMessagePositioning = false;
 bool	Settings::bDisableInFirstPerson = false;
 bool	Settings::bDisableInThirdPerson = false;
-bool	Settings::bDebug = true;
+bool	Settings::bDebug = false;
 
 int		Settings::iShotOverShoulderRight = 3;
 int		Settings::iShotOverShoulderLeft = 3;
@@ -73,13 +73,13 @@ void Settings::Load()
 	HMODULE hm;
 	if (GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
 		GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-		L"AlternateConversationCamera.dll", &hm))
+		L"UltimateConversationCamera.dll", &hm))
 	{
 		GetModuleFileName(hm, path, MAX_PATH);
 		PathRemoveFileSpec(path);
 		thisPath = std::wstring(path);
 		if (!thisPath.empty() && thisPath.at(thisPath.length() - 1) != '\\'){
-			thisPath += L"\\AlternateConversationCamera.ini";
+			thisPath += L"\\UltimateConversationCamera.ini";
 		}
 	}
 
@@ -98,7 +98,7 @@ void Settings::Load()
 	Settings::bHideDialogueMenu = ReadInt(s, L"bHideDialogueMenu", 1) != 0;
 	Settings::bDisableInFirstPerson = ReadInt(s, L"bDisableInFirstPerson", 0) != 0;
 	Settings::bDisableInThirdPerson = ReadInt(s, L"bDisableInThirdPerson", 0) != 0;
-	Settings::bDebug = ReadInt(L"Debug", L"bDebug", 1) != 0;
+	Settings::bDebug = ReadInt(L"Debug", L"bDebug", 0) != 0;
 
 	const wchar_t* sh = L"Shots";
 	Settings::iShotOverShoulderRight = ReadInt(sh, L"iShotOverShoulderRight", 3);

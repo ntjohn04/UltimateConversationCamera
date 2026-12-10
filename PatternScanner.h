@@ -8,7 +8,7 @@
 #pragma comment(lib, "Psapi.lib")
 
 #define MAKE_RVA(base, address) ((uintptr_t)address - (uintptr_t)base)
-#define APP_NAME "Alternate Conversation Camera"
+#define APP_NAME "Ultimate Conversation Camera"
 
 template<std::size_t SIZE>
 const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,

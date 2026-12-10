@@ -1690,8 +1690,8 @@ extern "C"
 	{
 		SKSEPluginVersionData::kVersion,
 
-		1,
-		"Alternate Conversation Camera",
+		MAKE_EXE_VERSION(1, 0, 0),
+		"Ultimate Conversation Camera",
 
 		"NasGorTelorCeplok",
 		"",
@@ -1706,7 +1706,7 @@ extern "C"
 
 	bool SKSEPlugin_Load(const SKSEInterface* skse)
 	{
-		gLog.OpenRelative(CSIDL_MYDOCUMENTS, "\\My Games\\Skyrim Special Edition\\SKSE\\Alternate Conversation Camera.log");
+		gLog.OpenRelative(CSIDL_MYDOCUMENTS, "\\My Games\\Skyrim Special Edition\\SKSE\\Ultimate Conversation Camera.log");
 
 		g_pluginHandle = skse->GetPluginHandle();
 
