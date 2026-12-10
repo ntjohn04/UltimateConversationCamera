@@ -98,7 +98,7 @@ namespace Tralala
 		float					unk88;						// 88 - related to y-axis
 		float					unk8C;						// 8C - init'd 7F7FFFFF
 		NiPoint3				collisionPos;				// 90
-		float					unk9C;						// 9C - init'd 7F7FFFFF
+		float					collisionBlend;				// 9C - easing out of a camera collision, 0..1; FLT_MAX (7F7FFFFF) = none
 		UInt64					unkA0;						// A0 - NiNode
 		UInt64					unkA8;						// A8
 		NiQuaternion			unkB0;						// B0 - use by slerp

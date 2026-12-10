@@ -1390,6 +1390,12 @@ namespace Tralala
 
 		tps->camPos = d.camPos;
 
+		// a cut is a new shot: drop the game's easing out of a past camera collision. Otherwise,
+		// when the old shot had brushed against something, the game glides the camera from the
+		// old spot to the new one for half a second. FLT_MAX is the game's own "nothing to ease".
+		if (d.snapAim)
+			tps->collisionBlend = FLT_MAX;
+
 		NiPoint3 target;
 		if (d.pair)
 		{
