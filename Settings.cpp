@@ -1,6 +1,7 @@
 #include "Settings.h"
 #include <Shlwapi.h>
 #include <string>
+#include <algorithm>
 
 #pragma comment(lib, "shlwapi.lib")
 
@@ -46,6 +47,8 @@ int		Settings::iCutEveryMaxLines = 3;
 float	Settings::fMinShotTime = 2.5f;
 float	Settings::fTimedCutMin = 8.0f;
 float	Settings::fTimedCutMax = 12.0f;
+float	Settings::fCameraMotion = 1.0f;
+float	Settings::fShotVariation = 1.0f;
 
 std::wstring thisPath = L"";
 
@@ -125,4 +128,8 @@ void Settings::Load()
 	Settings::fMinShotTime = ReadFloat(c, L"fMinShotTime", 2.5f);
 	Settings::fTimedCutMin = ReadFloat(c, L"fTimedCutMin", 8.0f);
 	Settings::fTimedCutMax = ReadFloat(c, L"fTimedCutMax", 12.0f);
+
+	const wchar_t* m = L"Motion";
+	Settings::fCameraMotion = (std::max)(0.0f, ReadFloat(m, L"fCameraMotion", 1.0f));
+	Settings::fShotVariation = (std::max)(0.0f, ReadFloat(m, L"fShotVariation", 1.0f));
 }

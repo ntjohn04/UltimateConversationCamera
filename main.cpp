@@ -860,6 +860,7 @@ namespace Tralala
 	constexpr float kProbeMargin = 10.0f;	// the view check reaches this far past the camera
 	constexpr float kActorDrift = 50.0f;	// either person moved this far since the cut: cut again
 	constexpr float kListenerClear = 50.0f;	// shots from beyond the listener keep this far from them
+	constexpr float kMotionHeadClear = 35.0f;	// a moving camera keeps this far from both heads
 
 	struct Director
 	{
@@ -883,6 +884,10 @@ namespace Tralala
 		int			cutEveryLines = 0;		// 0 = no line cuts
 		float		shotTime = 0.0f;
 		bool		menuOver = false;	// barter / container / training menu open over the dialogue
+		NiPoint3	moveFrom;			// the shot's slow move: from the cut position to moveTo
+		NiPoint3	moveTo;
+		float		moveTime = 0.0f;
+		float		moveSeconds = 0.0f;	// 0 = locked
 		float		timedCutAt = 0.0f;		// 0 = no timed cut
 	};
 
@@ -951,7 +956,7 @@ namespace Tralala
 	// Computes shot `kind`. False when it can't be used here: creature/dragon (no head node /
 	// flying), unusual distance, or the view is blocked.
 	static bool PlaceShot(Shots::Kind kind, PlayerCamera* camera, Actor* player, Actor* npc, bool subjectIsNpc,
-		NiPoint3* outPos, float* outFOV)
+		const Shots::Variation& v, NiPoint3* outPos, float* outFOV)
 	{
 		const Shots::Spec& spec = Shots::GetSpec(kind);
 
@@ -986,11 +991,11 @@ namespace Tralala
 			// pulled in when the room is tight; ACC's shot goes down to its "fake first person"
 			for (float scale : { 1.0f, 0.5f })
 			{
-				float back = spec.dist * scale;
+				float back = spec.dist * scale * v.distScale;
 				float lateral = spec.offset * scale * spec.side;
 				pos.x = listenerHead.x + ux * back + rx * lateral;
 				pos.y = listenerHead.y + uy * back + ry * lateral;
-				pos.z = listenerHead.z + spec.rise;
+				pos.z = listenerHead.z + spec.rise + v.rise;
 
 				if (ViewClear(camera, subject, subjectHead, pos))
 				{
@@ -1012,6 +1017,7 @@ namespace Tralala
 			float dist = spec.dist * eyeline;
 			if (dist < spec.minDist) dist = spec.minDist;
 			if (dist > spec.maxDist) dist = spec.maxDist;
+			dist *= v.distScale;
 
 			bool between = spec.dist < 1.0f;	// between the two, or from beyond the listener
 			if (between && dist > 0.6f * eyeline)
@@ -1019,13 +1025,13 @@ namespace Tralala
 			if (dist < 40.0f)
 				return false;
 
-			float yaw = spec.angle * PI / 180.0f;
+			float yaw = (std::max)(8.0f, spec.angle + v.angle) * PI / 180.0f;
 			float dirX = ux * cosf(yaw) + rx * spec.side * sinf(yaw);
 			float dirY = uy * cosf(yaw) + ry * spec.side * sinf(yaw);
 
 			pos.x = subjectHead.x + dirX * dist;
 			pos.y = subjectHead.y + dirY * dist;
-			pos.z = subjectHead.z + spec.rise;
+			pos.z = subjectHead.z + spec.rise + v.rise;
 
 			if (!between && Length(pos - listenerHead) < kListenerClear)
 				return false;
@@ -1041,7 +1047,7 @@ namespace Tralala
 			py /= pairDist;
 			float sx = -py, sy = px;	// the player's right (the player faces the NPC)
 
-			float yaw = spec.angle * PI / 180.0f;
+			float yaw = (spec.angle + v.angle) * PI / 180.0f;
 			float dirX = sx * spec.side * cosf(yaw) + px * sinf(yaw);
 			float dirY = sy * spec.side * cosf(yaw) + py * sinf(yaw);
 
@@ -1050,13 +1056,13 @@ namespace Tralala
 
 			for (float tryFov : { spec.fov, spec.fov + 20.0f })	// further back, or closer and wider
 			{
-				float dist = halfExtent / tanf(tryFov * 0.5f * PI / 180.0f);
+				float dist = halfExtent / tanf(tryFov * 0.5f * PI / 180.0f) * v.distScale;
 				if (dist < 60.0f)
 					dist = 60.0f;
 
 				pos.x = mid.x + dirX * dist;
 				pos.y = mid.y + dirY * dist;
-				pos.z = mid.z + spec.rise;
+				pos.z = mid.z + spec.rise + v.rise;
 
 				if (ViewClear(camera, npc, npcHead, pos) && ViewClear(camera, player, playerHead, pos))
 				{
@@ -1158,6 +1164,92 @@ namespace Tralala
 		return ratio > 0.67f && ratio < 1.5f;	// and about the same size
 	}
 
+	static Shots::Variation RandomVariation()
+	{
+		Shots::Variation v;
+		float s = Settings::fShotVariation;
+		if (s > 0.0f)
+		{
+			v.angle = Shots::RandomFloat(-5.0f, 5.0f) * s;
+			v.distScale = (std::max)(0.5f, 1.0f + Shots::RandomFloat(-0.1f, 0.1f) * s);
+			v.rise = Shots::RandomFloat(-5.0f, 5.0f) * s;
+		}
+		return v;
+	}
+
+	// Plans the placed shot's slow move (Shots::GetMotion). The end of the move must be as good a
+	// position as the start: clear of both heads, with the subject (both, for pair shots) in
+	// view. If it isn't, the shot simply stays locked. Returns what was planned, for the log.
+	static const char* PlanMotion(Director& d, PlayerCamera* camera, PlayerCharacter* player, Actor* npc)
+	{
+		d.moveFrom = d.moveTo = d.camPos;
+		d.moveTime = 0.0f;
+		d.moveSeconds = 0.0f;
+
+		Shots::Motion m = Shots::GetMotion(d.kind);
+		float amount = m.amount * Settings::fCameraMotion;
+		if (m.move == Shots::Move::kNone || amount <= 0.0f || m.seconds <= 0.0f)
+			return "none";
+
+		NiPoint3 playerHead, npcHead;
+		if (!HeadPos(player, &playerHead) || !HeadPos(npc, &npcHead))
+			return "none";
+
+		Actor* subject = d.subjectIsNpc ? npc : static_cast<Actor*>(player);
+		const NiPoint3& subjectHead = d.subjectIsNpc ? npcHead : playerHead;
+		const NiPoint3& listenerHead = d.subjectIsNpc ? playerHead : npcHead;
+		NiPoint3 anchor = d.pair ? (playerHead + npcHead) * 0.5f : subjectHead;
+
+		NiPoint3 off = d.camPos - anchor;
+		NiPoint3 end = d.camPos;
+
+		switch (m.move)
+		{
+		case Shots::Move::kPushIn:
+			end = anchor + off * (1.0f - (std::min)(amount, 0.5f));
+			break;
+
+		case Shots::Move::kRise:
+			end.z += amount;
+			break;
+
+		case Shots::Move::kOrbit:
+		{
+			// singles turn toward the eyeline (more of the face); pair shots either way
+			float sign;
+			if (d.pair)
+				sign = Shots::RandomInt(0, 1) ? 1.0f : -1.0f;
+			else
+			{
+				NiPoint3 toListener = listenerHead - anchor;
+				sign = off.x * toListener.y - off.y * toListener.x > 0.0f ? 1.0f : -1.0f;
+			}
+
+			float a = (std::min)(amount, 30.0f) * sign * PI / 180.0f;
+			end.x = anchor.x + off.x * cosf(a) - off.y * sinf(a);
+			end.y = anchor.y + off.x * sinf(a) + off.y * cosf(a);
+			break;
+		}
+
+		default:
+			break;
+		}
+
+		if (Length(end - playerHead) < kMotionHeadClear || Length(end - npcHead) < kMotionHeadClear ||
+			Length(d.camPos - playerHead) < kMotionHeadClear || Length(d.camPos - npcHead) < kMotionHeadClear)
+			return "none (too close)";
+
+		bool clear = d.pair ?
+			ViewClear(camera, npc, npcHead, end) && ViewClear(camera, player, playerHead, end) :
+			ViewClear(camera, subject, subjectHead, end);
+		if (!clear)
+			return "none (blocked)";
+
+		d.moveTo = end;
+		d.moveSeconds = m.seconds;
+		return Shots::MoveName(m.move);
+	}
+
 	static void Cut(PlayerCamera* camera, PlayerCharacter* player, Actor* npc, const char* reason)
 	{
 		Director& d = g_director;
@@ -1182,7 +1274,9 @@ namespace Tralala
 		std::string skipped;	// debug: types that didn't fit here
 		while ((kind = Shots::Pick(allowed)) != Shots::kNone)
 		{
-			bool fits = PlaceShot(kind, camera, player, npc, subjectIsNpc, &pos, &fov);
+			Shots::Variation v = RandomVariation();
+			bool fits = PlaceShot(kind, camera, player, npc, subjectIsNpc, v, &pos, &fov) ||
+				(Settings::fShotVariation > 0.0f && PlaceShot(kind, camera, player, npc, subjectIsNpc, Shots::Variation(), &pos, &fov));
 			bool similar = fits && JumpCut(d, camera, player, npc, subjectIsNpc, kind, pos, fov);
 			if (fits && !similar)
 				break;
@@ -1223,8 +1317,10 @@ namespace Tralala
 		d.cutCount++;
 		SnapZoom(fov);
 
-		DebugLog("cut (%s): %s of %s, fov %.0f, next line cut after %d lines | skipped: %s", reason,
-			Shots::Name(kind), d.pair ? "both" : who, fov, d.cutEveryLines, skipped.empty() ? "-" : skipped.c_str());
+		const char* move = PlanMotion(d, camera, player, npc);
+
+		DebugLog("cut (%s): %s of %s, fov %.0f, move: %s, next line cut after %d lines | skipped: %s", reason,
+			Shots::Name(kind), d.pair ? "both" : who, fov, move, d.cutEveryLines, skipped.empty() ? "-" : skipped.c_str());
 	}
 
 	// Aims the camera at target through its free-look offset (ACC's math): snaps on the cut
@@ -1387,6 +1483,15 @@ namespace Tralala
 			Cut(camera, player, npc, reason);
 		if (!d.placed)
 			return false;
+
+		// the shot's slow move: eases in and out (no jolt at the cut, no stop), then holds
+		if (d.moveSeconds > 0.0f && d.moveTime < d.moveSeconds)
+		{
+			d.moveTime += dt;
+			float t = (std::min)(1.0f, d.moveTime / d.moveSeconds);
+			float e = t * t * (3.0f - 2.0f * t);
+			d.camPos = d.moveFrom + (d.moveTo - d.moveFrom) * e;
+		}
 
 		tps->camPos = d.camPos;
 

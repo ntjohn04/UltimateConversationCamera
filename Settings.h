@@ -47,5 +47,9 @@ struct Settings
 	static float	fTimedCutMin;		// cut after R-S seconds while the player chooses, 0 = off
 	static float	fTimedCutMax;
 
+	// [Motion]
+	static float	fCameraMotion;	// strength of the slow move within a shot, 0 = locked shots, 1 = default
+	static float	fShotVariation;	// strength of the small random change to each shot, 0 = off, 1 = default
+
 	static void Load();
 };

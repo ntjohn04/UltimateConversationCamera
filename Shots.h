@@ -96,6 +96,61 @@ namespace Tralala
 			return specs[kind];
 		}
 
+		// Each shot's slow move: one gentle move from the cut, easing in and out, then held. Only
+		// the position moves; the lens stays and the aim keeps following the head. Amounts are at
+		// [Motion] fCameraMotion = 1. Accent shots stay locked: their angle is the statement.
+		enum class Move
+		{
+			kNone,
+			kPushIn,	// closer to the subject (amount: fraction of the distance)
+			kOrbit,		// around the subject (or the pair) while facing them (amount: degrees)
+			kRise,		// straight up (amount: units)
+		};
+
+		struct Motion
+		{
+			Move move;
+			float amount;
+			float seconds;
+		};
+
+		inline Motion GetMotion(Kind kind)
+		{
+			switch (kind & ~1)	// both sides move the same way
+			{
+			case kOverShoulderRight:		return { Move::kPushIn, 0.06f, 9.0f };
+			case kProfileRight:				return { Move::kOrbit,  6.0f,  9.0f };	// toward the eyeline: more face
+			case kCloseUpRight:				return { Move::kPushIn, 0.10f, 6.0f };
+			case kWideOverShoulderRight:	return { Move::kPushIn, 0.08f, 10.0f };
+			case kLongRight:				return { Move::kRise,   15.0f, 10.0f };
+			case kTwoShotRight:				return { Move::kOrbit,  6.0f,  10.0f };	// either way
+			case kThreeQuarterRight:		return { Move::kPushIn, 0.07f, 9.0f };
+			case kGroundLevelRight:			return { Move::kRise,   12.0f, 10.0f };
+			default:						return { Move::kNone,   0.0f,  0.0f };	// low and high angle
+			}
+		}
+
+		// A small random change to a shot, new at every cut, so the same type never sits exactly
+		// where it did last time. At [Motion] fShotVariation = 1: up to 5 degrees around, 10%
+		// nearer or further (the lens follows, so the framing stays) and 5 units up or down.
+		struct Variation
+		{
+			float angle = 0.0f;		// degrees (subject and pair shots)
+			float distScale = 1.0f;
+			float rise = 0.0f;		// units
+		};
+
+		inline const char* MoveName(Move move)
+		{
+			switch (move)
+			{
+			case Move::kPushIn:	return "push in";
+			case Move::kOrbit:	return "orbit";
+			case Move::kRise:	return "rise";
+			default:			return "none";
+			}
+		}
+
 		inline const char* Name(Kind kind)
 		{
 			static const char* names[kCount] = {
