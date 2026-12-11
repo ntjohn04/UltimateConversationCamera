@@ -889,6 +889,14 @@ namespace Tralala
 		float		moveTime = 0.0f;
 		float		moveSeconds = 0.0f;	// 0 = locked
 		float		timedCutAt = 0.0f;		// 0 = no timed cut
+		// A cut appears one frame after it is made. The game builds each frame's camera rotation
+		// before our hook runs, so a new aim only shows a frame later; showing the new position
+		// and FOV at once gave one frame of the new spot pointing the old way.
+		bool		shown = false;			// last frame showed a directed shot (at shownPos)
+		NiPoint3	shownPos;
+		bool		deferShow = false;		// cut made this frame: show the old shot once more
+		bool		revealPending = false;	// next frame: show the new shot (position + FOV)
+		float		pendingFov = 0.0f;
 	};
 
 	static Director g_director;
@@ -1259,6 +1267,13 @@ namespace Tralala
 	{
 		Director& d = g_director;
 
+		// a shot still waiting to be shown takes its FOV now, so its state is never half-applied
+		if (d.revealPending)
+		{
+			d.revealPending = false;
+			SnapZoom(d.pendingFov);
+		}
+
 		bool subjectIsNpc = d.npcSpeaking;	// film whoever is speaking
 
 		// no repeats: the same type on the same person (or the same pair shot) is not a cut, and
@@ -1320,7 +1335,15 @@ namespace Tralala
 		d.aimRise = Shots::GetSpec(kind).aimRise;
 		d.snapAim = true;
 		d.cutCount++;
-		SnapZoom(fov);
+
+		// from a shot on screen, the new one appears next frame, all at once (see Director)
+		if (d.shown)
+		{
+			d.deferShow = true;
+			d.pendingFov = fov;
+		}
+		else
+			SnapZoom(fov);
 
 		const char* move = PlanMotion(d, camera, player, npc);
 
@@ -1428,6 +1451,7 @@ namespace Tralala
 			if (g_viewLeft)
 			{
 				g_viewLeft = false;
+				d.shown = false;	// the old shot is long gone: no frame to repeat
 				reason = "back from first person";
 			}
 		}
@@ -1487,7 +1511,19 @@ namespace Tralala
 		if (reason)
 			Cut(camera, player, npc, reason);
 		if (!d.placed)
+		{
+			d.shown = false;	// the game camera has it
+			d.deferShow = d.revealPending = false;
 			return false;
+		}
+
+		// the cut made last frame shows now: position, FOV and (already turned) aim together
+		bool reveal = d.revealPending;
+		if (reveal)
+		{
+			d.revealPending = false;
+			SnapZoom(d.pendingFov);
+		}
 
 		// the shot's slow move: eases in and out (no jolt at the cut, no stop), then holds
 		if (d.moveSeconds > 0.0f && d.moveTime < d.moveSeconds)
@@ -1503,7 +1539,7 @@ namespace Tralala
 		// a cut is a new shot: drop the game's easing out of a past camera collision. Otherwise,
 		// when the old shot had brushed against something, the game glides the camera from the
 		// old spot to the new one for half a second. FLT_MAX is the game's own "nothing to ease".
-		if (d.snapAim)
+		if (d.snapAim || reveal)
 			tps->collisionBlend = FLT_MAX;
 
 		NiPoint3 target;
@@ -1520,8 +1556,19 @@ namespace Tralala
 			subject->GetTargetNeckPosition(&target);
 		}
 		target.z += d.aimRise;
-		Aim(tps, camera, player, target, &d.snapAim);
+		Aim(tps, camera, player, target, &d.snapAim);	// aims from the new position
 
+		// cut frame: this frame's rotation is already the old shot's, so show the old position
+		// with it once more; the new shot appears next frame
+		if (d.deferShow)
+		{
+			d.deferShow = false;
+			d.revealPending = true;
+			tps->camPos = d.shownPos;
+		}
+
+		d.shownPos = tps->camPos;
+		d.shown = true;
 		return true;
 	}
 
