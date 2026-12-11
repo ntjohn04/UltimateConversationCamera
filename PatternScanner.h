@@ -23,11 +23,8 @@ const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
 
 	while (address < address_high && VirtualQuery(address, std::addressof(mbi), sizeof(mbi)))
 	{
-		// committed, readable code, no guard page. Any readable execute protection counts: another
-		// plugin may have left a page writable after patching it (ACC only took PAGE_EXECUTE_READ,
-		// so such a page was skipped and its patterns reported unknown)
-		const DWORD readableCode = PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-		if ((mbi.State == MEM_COMMIT) && (mbi.Protect & readableCode) && !(mbi.Protect & PAGE_GUARD))
+		// committed memory, readable, wont raise exception guard page
+		if ((mbi.State == MEM_COMMIT) && (mbi.Protect & PAGE_EXECUTE_READ) && !(mbi.Protect & PAGE_GUARD))
 		{
 			const BYTE* begin = static_cast<const BYTE*>(mbi.BaseAddress);
 			const BYTE* end = begin + mbi.RegionSize;
