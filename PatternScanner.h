@@ -12,7 +12,7 @@
 
 template<std::size_t SIZE>
 const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
-	const std::array<BYTE, SIZE>& bytes_to_find, BYTE offset, bool positive_offset, BYTE start, BYTE size, bool quiet)
+	const std::array<BYTE, SIZE>& bytes_to_find, BYTE offset, bool positive_offset, BYTE start, BYTE size)
 {
 	const BYTE* addresses_found = nullptr;
 
@@ -23,8 +23,11 @@ const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
 
 	while (address < address_high && VirtualQuery(address, std::addressof(mbi), sizeof(mbi)))
 	{
-		// committed memory, readable, wont raise exception guard page
-		if ((mbi.State == MEM_COMMIT) && (mbi.Protect & PAGE_EXECUTE_READ) && !(mbi.Protect & PAGE_GUARD))
+		// committed, readable code, no guard page. Any readable execute protection counts: another
+		// plugin may have left a page writable after patching it (ACC only took PAGE_EXECUTE_READ,
+		// so such a page was skipped and its patterns reported unknown)
+		const DWORD readableCode = PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+		if ((mbi.State == MEM_COMMIT) && (mbi.Protect & readableCode) && !(mbi.Protect & PAGE_GUARD))
 		{
 			const BYTE* begin = static_cast<const BYTE*>(mbi.BaseAddress);
 			const BYTE* end = begin + mbi.RegionSize;
@@ -65,7 +68,7 @@ const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
 				addresses_found -= 0x100000000;
 		}
 	}
-	else if (!quiet)	// quiet: the caller handles a missing pattern itself
+	else
 	{
 		std::string errorMessage = "[ERROR] Unknown pattern: ";
 
@@ -90,7 +93,7 @@ const BYTE* scan_memory_internal(void* address_low, std::size_t nbytes,
 
 template<std::size_t SIZE>
 const BYTE* scan_memory(const std::array<BYTE, SIZE>& bytes_to_find, const BYTE offset,
-	bool positive_offset, BYTE start = 0, BYTE size = 0, bool quiet = false)
+	bool positive_offset, BYTE start = 0, BYTE size = 0)
 {
 	auto base = GetModuleHandle(0);
 	if (base == nullptr)
@@ -98,5 +101,5 @@ const BYTE* scan_memory(const std::array<BYTE, SIZE>& bytes_to_find, const BYTE 
 
 	MODULEINFO minfo{};
 	GetModuleInformation(GetCurrentProcess(), base, std::addressof(minfo), sizeof(minfo));
-	return scan_memory_internal(base, minfo.SizeOfImage, bytes_to_find, offset, positive_offset, start, size, quiet);
+	return scan_memory_internal(base, minfo.SizeOfImage, bytes_to_find, offset, positive_offset, start, size);
 }

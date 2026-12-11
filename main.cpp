@@ -1737,6 +1737,7 @@ extern "C"
 		Tralala::ObjectRefGetAddresses();
 		Tralala::ScaleformUtilGetAddresses();
 		Menus::GetAddresses();
+		Graphics::GetAddresses();
 		Havok::GetAddresses();
 
 		Settings::Load();
@@ -2332,16 +2333,7 @@ extern "C"
 
 
 		Menus::InstallHook();
-
-		// the renderer is hooked only for the letterbox (off by default): with it off, UCC never
-		// touches the frame-present code that overlay and frame-rate plugins also patch
-		if (Settings::bLetterBox)
-		{
-			if (Graphics::GetAddresses() && Graphics::InstallHook())
-				_MESSAGE("letterbox: on");
-			else
-				_MESSAGE("letterbox: unavailable, another plugin has already patched the renderer there");
-		}
+		Graphics::InstallHook();
 
 		SafeWrite8(g_firstFOVAddr + 0x3, 0xB8);	// change xmm6 to xmm7
 

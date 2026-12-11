@@ -352,23 +352,15 @@ namespace Tralala
 
 namespace Graphics
 {
-	// The letterbox's hooks on the renderer. UCC calls this only when the letterbox is on. Quiet
-	// scans: if another plugin has already patched these spots, the letterbox is skipped (false)
-	// instead of stopping the game.
-	bool GetAddresses()
+	void GetAddresses()
 	{
-		// "xor r8d,r8d; mov rcx,[rax+18h]; mov rax,[rip+x]": the hook replaces the last instruction.
-		// UCC's own pattern ends there: ACC's started at the next instruction (the frame present
-		// call), which overlay and frame-rate plugins also patch.
-		const std::array<BYTE, 10> presentPattern = { 0x45, 0x33, 0xC0, 0x48, 0x8B, 0x48, 0x18, 0x48, 0x8B, 0x05 };
-		g_unkStructAddr = (uintptr_t)scan_memory(presentPattern, 0x7, true, 0x3, 0x7, true);
+		const std::array<BYTE, 6> unkpattern = { 0x4C, 0x8B, 0x09, 0x8B, 0x50, 0x30 };
+		g_unkStructAddr = (uintptr_t)scan_memory(unkpattern, 0x7, false, 0x3, 0x7);
 
-		g_presentAddr = (uintptr_t)scan_memory(presentPattern, 0x7, true, 0, 0, true);
+		g_presentAddr = (uintptr_t)scan_memory(unkpattern, 0x7, false);
 
 		const std::array<BYTE, 12> cleanPattern = { 0x41, 0xBF, 0x03, 0x00, 0x00, 0x00, 0x41, 0x8B, 0xDC, 0x41, 0x8B, 0xFF };
-		g_cleanAddr = (uintptr_t)scan_memory(cleanPattern, 0x6D, false, 0, 0, true);
-
-		return g_unkStructAddr && g_presentAddr && g_cleanAddr;
+		g_cleanAddr = (uintptr_t)scan_memory(cleanPattern, 0x6D, false);
 #if 0
 		g_swapChainAddr = (uintptr_t)scan_memory_data(unkpattern, 0x15, false, 0x3, 0x7);
 
@@ -377,21 +369,8 @@ namespace Graphics
 #endif
 	}
 
-	bool g_installed = false;
-
-	bool Installed()
-	{
-		return g_installed;
-	}
-
 	bool InstallHook()
 	{
-		// both spots must still hold the game's own instructions: never write over another
-		// plugin's patch (the present spot's instruction is part of its pattern)
-		static const BYTE cleanOriginal[] = { 0x48, 0x89, 0x6C, 0x24, 0x18 };	// mov [rsp+18h], rbp
-		if (memcmp(reinterpret_cast<const void*>(g_cleanAddr), cleanOriginal, sizeof(cleanOriginal)) != 0)
-			return false;
-
 		{
 			struct InstallHookPresent_Code : Xbyak::CodeGenerator {
 				InstallHookPresent_Code(void* buf, uintptr_t funcAddr) : Xbyak::CodeGenerator(4096, buf)
@@ -475,7 +454,6 @@ namespace Graphics
 				return false;
 		}
 
-		g_installed = true;
 		return true;
 	}
 }
