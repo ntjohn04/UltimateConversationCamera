@@ -21,7 +21,7 @@ Windows 10 SDK, and the SKSE64 2.3.1 source (`common`, `skse64`, `skse64_common`
 the solution; xbyak is included with SKSE).
 
 ```powershell
-.\build.ps1                      # Release x64 -> x64\Release\UltimateConversationCamera.dll
+.\build.ps1                      # Release x64 -> x64\Release\000_UltimateConversationCamera.dll
 .\package.ps1 -Name UCC-1.0.0    # MO2-installable archive in ..\dist
 ```
 

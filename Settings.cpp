@@ -73,7 +73,7 @@ void Settings::Load()
 	HMODULE hm;
 	if (GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
 		GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-		L"UltimateConversationCamera.dll", &hm))
+		L"000_UltimateConversationCamera.dll", &hm))
 	{
 		GetModuleFileName(hm, path, MAX_PATH);
 		PathRemoveFileSpec(path);

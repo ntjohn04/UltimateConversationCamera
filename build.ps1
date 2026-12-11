@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build UltimateConversationCamera.dll (Release|x64).
+  Build 000_UltimateConversationCamera.dll (Release|x64).
 .DESCRIPTION
   Expects the SKSE64 source folders (skse64, skse64_common, xbyak, sheets) and ianpatt/common's
   "common" folder next to this script, as in upstream's README. They are git-ignored.
@@ -28,4 +28,4 @@ if (-not $msbuild) { throw 'MSBuild not found.' }
 & $msbuild UltimateConversationCamera.sln /m /nologo /v:m `
     "/p:Configuration=$Configuration" /p:Platform=x64 "/p:PlatformToolset=$Toolset" /p:WindowsTargetPlatformVersion=10.0 /p:PostBuildEventUseInBuild=false
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
-Get-Item "x64\$Configuration\UltimateConversationCamera.dll" | Select-Object FullName, Length, LastWriteTime
+Get-Item "x64\$Configuration\000_UltimateConversationCamera.dll" | Select-Object FullName, Length, LastWriteTime
