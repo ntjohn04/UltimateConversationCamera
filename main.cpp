@@ -1265,7 +1265,7 @@ namespace Tralala
 		for (int i = 0; i < Shots::kCount; i++)
 		{
 			allowed[i] = !(repeat && (i == d.kind || i == (d.kind ^ 1))) &&
-				d.cutCount >= Shots::GetSpec((Shots::Kind)i).minCuts;	// rare shots: longer conversations
+				(!Shots::GetSpec((Shots::Kind)i).rare || d.cutCount >= Shots::kRareAfterCuts);	// rare shots: longer conversations
 		}
 
 		Shots::Kind kind;

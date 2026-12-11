@@ -64,34 +64,37 @@ namespace Tralala
 			float fov;			// kPair: preferred FOV
 			int maxLines;		// accent shots: cut at the latest on this NPC line (0 = [Cuts] rule)
 			float maxTime;		// accent shots: while the player chooses, cut after this long (0 = [Cuts] rule)
-			int minCuts;		// rare shots: only after this many cuts in the conversation
+			bool rare;		// rare shots: only once the conversation has had kRareAfterCuts cuts
 		};
+
+		// rare shots (HighAngle, GroundLevel) only come up once a conversation has had this many cuts
+		constexpr int kRareAfterCuts = 3;
 
 		inline const Spec& GetSpec(Kind kind)
 		{
 			using A = Anchor;
 			static const Spec specs[kCount] = {
-				//  anchor        side   angle   dist   offset  min     max     rise   frame  aim    fov    lines time  cuts
-				{ A::kListener,  1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, 0 },	// over shoulder
-				{ A::kListener, -1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, 0 },
-				{ A::kSubject,   1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, 0 },	// profile
-				{ A::kSubject,  -1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, 0 },
-				{ A::kSubject,   1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, 0 },	// close-up
-				{ A::kSubject,  -1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, 0 },
-				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, 0 },	// low angle
-				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, 0 },
-				{ A::kListener,  1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, 0 },	// wide over shoulder
-				{ A::kListener, -1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, 0 },
-				{ A::kSubject,   1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, 0 },	// long
-				{ A::kSubject,  -1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, 0 },
-				{ A::kPair,      1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, 0 },	// two-shot
-				{ A::kPair,     -1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, 0 },
-				{ A::kSubject,   1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, 0 },	// three-quarter
-				{ A::kSubject,  -1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, 0 },
-				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, 3 },	// high angle
-				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, 3 },
-				{ A::kPair,      1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, 4 },	// ground level
-				{ A::kPair,     -1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, 4 },
+				//  anchor        side   angle   dist   offset  min     max     rise   frame  aim    fov    lines time  rare
+				{ A::kListener,  1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, false },	// over shoulder
+				{ A::kListener, -1.0f,  0.0f,  70.0f, 30.0f,   0.0f,   0.0f,   0.0f, 1.00f,   0.0f, 0.0f,  0, 0.0f, false },
+				{ A::kSubject,   1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, false },	// profile
+				{ A::kSubject,  -1.0f, 40.0f,  0.55f,  0.0f,  60.0f, 110.0f,  -5.0f, 0.60f,   0.0f, 0.0f,  0, 0.0f, false },
+				{ A::kSubject,   1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, false },	// close-up
+				{ A::kSubject,  -1.0f, 25.0f,  0.50f,  0.0f,  55.0f,  90.0f,  -3.0f, 0.42f,   8.0f, 0.0f,  1, 4.0f, false },
+				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, false },	// low angle
+				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f, -35.0f, 0.65f,   0.0f, 0.0f,  1, 4.0f, false },
+				{ A::kListener,  1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, false },	// wide over shoulder
+				{ A::kListener, -1.0f,  0.0f, 140.0f, 50.0f,   0.0f,   0.0f,  15.0f, 1.70f, -15.0f, 0.0f,  0, 0.0f, false },
+				{ A::kSubject,   1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, false },	// long
+				{ A::kSubject,  -1.0f, 40.0f,  1.40f,  0.0f, 150.0f, 300.0f,  15.0f, 1.20f, -30.0f, 0.0f,  0, 0.0f, false },
+				{ A::kPair,      1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, false },	// two-shot
+				{ A::kPair,     -1.0f,  0.0f,   0.0f,  0.0f,   0.0f,   0.0f,   8.0f, 35.0f, -15.0f, 50.0f, 0, 0.0f, false },
+				{ A::kSubject,   1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, false },	// three-quarter
+				{ A::kSubject,  -1.0f, 18.0f,  0.55f,  0.0f,  60.0f, 110.0f,   0.0f, 0.55f,   3.0f, 0.0f,  0, 0.0f, false },
+				{ A::kSubject,   1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, true },	// high angle
+				{ A::kSubject,  -1.0f, 30.0f,  0.55f,  0.0f,  60.0f, 110.0f,  55.0f, 0.60f,   0.0f, 0.0f,  1, 4.0f, true },
+				{ A::kPair,      1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, true },	// ground level
+				{ A::kPair,     -1.0f, 15.0f,   0.0f,  0.0f,   0.0f,   0.0f, -60.0f, 40.0f, -10.0f, 60.0f, 0, 0.0f, true },
 			};
 			return specs[kind];
 		}

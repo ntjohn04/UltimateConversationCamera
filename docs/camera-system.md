@@ -17,9 +17,9 @@ the player). "Subject" is whoever is speaking; "listener" is the other person.
 | Long | the speaker full figure, from beyond the listener | Standard | 1 / 1 |
 | CloseUp | the speaker shoulders-up, near the eyeline | Accent | 1 / 1 |
 | LowAngle | the speaker chest-up, from below | Accent | 1 / 1 |
-| HighAngle | the speaker from above | Accent, rare (after 3 cuts) | 1 / 1 |
+| HighAngle | the speaker from above | Accent, rare | 1 / 1 |
 | TwoShot | both people side-on | Pair | 1 / 1 |
-| GroundLevel | both people from near the ground, looking up | Pair, rare (after 4 cuts) | 1 / 1 |
+| GroundLevel | both people from near the ground, looking up | Pair, rare | 1 / 1 |
 
 Weights (`iShot<Type><Side>`) are relative pick chances; 0 removes a type.
 
@@ -33,8 +33,8 @@ The rules group shots by **who is in the shot** and **how long they last**:
 | Accent | CloseUp, LowAngle, HighAngle | films the speaker, but briefly: cut at the latest after **1 NPC line**, or after **4 s** while you choose |
 | Pair | TwoShot, GroundLevel | films both people; belongs to neither, so it **may stay through one change of speaker**, and cuts at the next |
 
-**Rare** is a flag on top of a category: the shot can only be picked after a number of cuts in the
-same conversation (HighAngle 3, GroundLevel 4), so short exchanges stay simple.
+**Rare** is a flag on top of a category: the shot can only be picked once the conversation has had
+3 cuts, so short exchanges stay simple.
 
 "Wide" (WideOverShoulder, Long, GroundLevel) describes framing only. Wide shots don't follow any
 rules of their own: WideOverShoulder and Long behave as Standard, GroundLevel as Pair.
