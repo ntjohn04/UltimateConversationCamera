@@ -28,6 +28,7 @@ namespace Tralala
 
 namespace Graphics
 {
-	void GetAddresses();
+	bool GetAddresses();	// the letterbox's renderer hooks; false if another plugin got there first
 	bool InstallHook();
+	bool Installed();		// the letterbox can be drawn (hooks in place)
 }

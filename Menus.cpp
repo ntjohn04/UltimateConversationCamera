@@ -4,6 +4,7 @@
 #include "Utils.h"
 #include "Settings.h"
 #include "PatternScanner.h"
+#include "Graphics.h"
 
 uintptr_t g_hudMenuNextFrameAddr = 0;
 uintptr_t g_barterMenuDtorAddr = 0;
@@ -20,7 +21,7 @@ namespace Tralala
 	void HUDMenuNextFrame_Hook(HUDMenu* hudMenu)
 	{
 		/* Ignore the whole shebang if feature isn't enabled in settings! */
-		if (!Settings::bEnableHUDMessagePositioning || !Settings::bLetterBox)
+		if (!Settings::bEnableHUDMessagePositioning || !Settings::bLetterBox || !Graphics::Installed())
 			return;
 
 		GFxValue messagesBlock;

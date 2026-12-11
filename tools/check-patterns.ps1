@@ -71,7 +71,7 @@ $results = foreach ($file in Get-ChildItem $SourceDir -Filter *.cpp) {
     foreach ($m in [regex]::Matches($code, 'std::array<BYTE,\s*\d+>\s+(\w+)\s*=\s*\{([^}]*)\}')) {
         $arrays[$m.Groups[1].Value] = [byte[]]($m.Groups[2].Value -split ',' | ForEach-Object { [Convert]::ToByte($_.Trim(), 16) })
     }
-    foreach ($m in [regex]::Matches($code, '(\w+)\s*=\s*\(uintptr_t\)scan_memory\((\w+),\s*(0x[0-9A-Fa-f]+|\d+),\s*(true|false)(?:,\s*(0x[0-9A-Fa-f]+|\d+),\s*(0x[0-9A-Fa-f]+|\d+))?\)')) {
+    foreach ($m in [regex]::Matches($code, '(\w+)\s*=\s*\(uintptr_t\)scan_memory\((\w+),\s*(0x[0-9A-Fa-f]+|\d+),\s*(true|false)(?:,\s*(0x[0-9A-Fa-f]+|\d+),\s*(0x[0-9A-Fa-f]+|\d+))?(?:,\s*(?:true|false))?\)')) {
         $target = $m.Groups[1].Value; $pname = $m.Groups[2].Value
         $off = [Convert]::ToInt32($m.Groups[3].Value, $(if ($m.Groups[3].Value -like '0x*') { 16 } else { 10 }))
         $pos = $m.Groups[4].Value -eq 'true'
