@@ -1,6 +1,6 @@
 # Ultimate Conversation Camera
 
-Version 1.0.0-rc3.
+Version 1.0.0.
 
 ## 1. Shot types
 
@@ -25,7 +25,7 @@ Each type has a right (R) and a left (L) version, picked separately.
 |---|---|---|
 | Standard | OverShoulder, ThreeQuarter, Profile, WideOverShoulder, Long | films the speaker; general cutting rules |
 | Accent | CloseUp, LowAngle, HighAngle | films the speaker; cut at the latest after **1 NPC line**, or after **4 s** while you choose |
-| Pair | TwoShot, GroundLevel | films both people, so it **may stay through one change of speaker** |
+| Pair | TwoShot, GroundLevel | films both people, so it **may stay through one change of speaker**; held at least **3 NPC lines**, or **12 s** while you choose |
 
 **Rare** is a flag on top of a category: only picked once the conversation has had **3 cuts**, so
 short exchanges stay simple.
@@ -89,6 +89,8 @@ Choosing the next shot:
 
 ## 7. Compatibility notes
 
+- **Load order:** keep the file name `000_UltimateConversationCamera.dll`; it must load before
+  other SKSE plugins (see `bugs-and-future-work.md`).
 - **SmoothCam:** set its dialogue mode to Disabled. A small snap on the first frame of a
   conversation is SmoothCam handing the camera back.
 - Recommended: the "disable camera fade" option of an engine-fixes mod.

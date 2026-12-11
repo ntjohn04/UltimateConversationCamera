@@ -1104,10 +1104,15 @@ namespace Tralala
 			Shots::RandomFloat(Settings::fTimedCutMin, (std::max)(Settings::fTimedCutMin, Settings::fTimedCutMax)) : 0.0f;
 
 		// accent shots (close-up, low and high angle) are brief: one line at most, and a short
-		// hold while the player chooses
+		// hold while the player chooses. Pair shots are the reverse: they hold longer.
+		// A rule turned off in the INI (0) stays off.
 		if (d.placed && d.kind != Shots::kNone)
 		{
 			const Shots::Spec& spec = Shots::GetSpec(d.kind);
+			if (spec.minLines > 0 && d.cutEveryLines > 0 && d.cutEveryLines < spec.minLines)
+				d.cutEveryLines = spec.minLines;
+			if (spec.minTime > 0.0f && d.timedCutAt > 0.0f && d.timedCutAt < spec.minTime)
+				d.timedCutAt = spec.minTime;
 			if (spec.maxLines > 0 && (d.cutEveryLines <= 0 || d.cutEveryLines > spec.maxLines))
 				d.cutEveryLines = spec.maxLines;
 			if (spec.maxTime > 0.0f && (d.timedCutAt <= 0.0f || d.timedCutAt > spec.maxTime))
